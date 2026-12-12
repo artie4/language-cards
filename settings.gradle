@@ -1,0 +1,11 @@
+pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+rootProject.name = 'LanguageCards'
+include ':app'
+
+if (!JavaVersion.current().isCompatibleWith(JavaVersion.VERSION_21)) {
+    throw new GradleException('Language Cards requires JDK 21 or newer. Set the Gradle JDK in Android Studio or JAVA_HOME on the command line.')
+}

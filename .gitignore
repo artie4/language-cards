@@ -1,0 +1,31 @@
+# Private specifications, vocabulary imports, and backups
+/docs/
+/imports/
+*.json
+*.jsonl
+
+# Android Studio and local Gradle files
+.gradle/
+.idea/
+.kotlin/
+*.iml
+local.properties
+build/
+.cxx/
+.externalNativeBuild/
+
+# Local packages, databases, and diagnostic dumps
+*.apk
+*.aab
+*.zip
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.hprof
+
+# Local signing credentials
+*.jks
+*.keystore
+keystore.properties
+key.properties

@@ -1,0 +1,66 @@
+package cards.offline
+
+import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import org.json.JSONObject
+
+@Entity data class Workspace(@PrimaryKey(autoGenerate=true) val id: Long=0, val source: String, val target: String)
+@Entity data class Folder(@PrimaryKey(autoGenerate=true) val id: Long=0, val workspaceId: Long, val name: String)
+@Entity data class Card(@PrimaryKey(autoGenerate=true) val id: Long=0, val folderId: Long,
+    val original: String, val translation: String, val transcription: String="", val score: Int=0,
+    val date: String?=null, val created: Long=0, val position: Long=0) {
+    fun item() = Item(id,original,translation,transcription,score,date,created)
+}
+@Entity data class Settings(@PrimaryKey val id: Int=1, val workspace: Long?)
+@Dao interface Store {
+    @Insert suspend fun add(w: Workspace): Long
+    @Insert suspend fun add(f: Folder): Long
+    @Insert suspend fun add(c: Card): Long
+    @Update suspend fun edit(c: Card)
+    @Delete suspend fun delete(c: Card)
+    @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun select(s: Settings)
+    @Query("SELECT * FROM Settings LIMIT 1") suspend fun settings(): Settings?
+    @Query("SELECT * FROM Workspace ORDER BY id") suspend fun spaces(): List<Workspace>
+    @Query("SELECT * FROM Folder WHERE workspaceId=:id ORDER BY id") suspend fun folders(id: Long): List<Folder>
+    @Query("SELECT * FROM Card WHERE folderId IN (SELECT id FROM Folder WHERE workspaceId=:id) ORDER BY folderId,position,id") suspend fun cards(id: Long): List<Card>
+    @Query("SELECT COALESCE(MAX(position),0)+1 FROM Card WHERE folderId=:id") suspend fun next(id: Long): Long
+    @Query("UPDATE Card SET score=MAX(0,MIN(30,score+:delta)) WHERE id IN (:ids)")
+    suspend fun adjustScores(ids: List<Long>, delta: Int)
+}
+@Database(entities=[Workspace::class,Folder::class,Card::class,Settings::class],version=2,exportSchema=false)
+abstract class CardsDb: RoomDatabase() { abstract fun store(): Store }
+
+val scoreScaleMigration = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("UPDATE Card SET score=(MAX(0,MIN(100,score))*30+50)/100")
+    }
+}
+
+suspend fun CardsDb.importLegacy(raw: String?) = withTransaction {
+    val dao=store()
+    if (dao.settings()!=null) return@withTransaction
+    var active: Long?=null
+    if(raw!=null) {
+        val root=JSONObject(raw)
+        val spaces=root.getJSONArray("spaces")
+        for(i in 0 until spaces.length()) {
+            val w=spaces.getJSONObject(i)
+            val wid=dao.add(Workspace(source=w.getString("from"),target=w.getString("to")))
+            if(i==0 || i==root.optInt("current",0)) active=wid
+            val folders=w.getJSONArray("folders")
+            for(j in 0 until folders.length()) {
+                val f=folders.getJSONObject(j)
+                val fid=dao.add(Folder(workspaceId=wid,name=f.getString("name")))
+                val cards=f.getJSONArray("cards")
+                for(k in 0 until cards.length()) {
+                    val c=cards.getJSONObject(k)
+                    dao.add(Card(folderId=fid,original=c.getString("original"),translation=c.getString("translation"),
+                        transcription=c.optString("transcription",""),score=(c.getInt("score").coerceIn(0,100)*30+50)/100,
+                        date=c.optString("addedDate","").ifEmpty { null },created=c.optLong("createdAt",0),position=k.toLong()))
+                }
+            }
+        }
+    }
+    dao.select(Settings(workspace=active))
+}
