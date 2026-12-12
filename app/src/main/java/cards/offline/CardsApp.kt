@@ -51,8 +51,16 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
     }
 }
 @Composable fun CardsApp(m:CardsModel,retry:()->Unit) {
+    var confirmExit by rememberSaveable { mutableStateOf(false) }
+    val exitSession = {
+        val session = m.session
+        if (!m.busy && session != null) {
+            if (session.remaining > 0 && session.kind != Kind.Review) confirmExit = true
+            else m.session = null
+        }
+    }
     MaterialTheme(colorScheme=lightColorScheme(primary=violet,surface=Color.White,background=Color(0xfffaf9fd))) {
-        BackHandler(m.session!=null) { if(!m.busy) m.session=null }
+        BackHandler(m.session != null, onBack = exitSession)
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             Row(Modifier.fillMaxWidth().background(gradient).padding(8.dp),verticalAlignment=Alignment.CenterVertically) {
                 if (m.ready) AppMenu(m)
@@ -64,7 +72,7 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
                 Column(content.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     if(!m.ready) {
                         if(m.busy) CircularProgressIndicator() else Action("Retry loading collection",click=retry)
-                    } else if(m.session!=null) PracticeScreen(m,requireNotNull(m.session))
+                    } else if(m.session!=null) PracticeScreen(m,requireNotNull(m.session), exitSession)
                     else {
                         if (m.page != Page.Cards) m.workspace?.let { WorkspaceHeading(m, it) }
                         when(m.page) {
@@ -75,6 +83,22 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
                     }
                 }
             }
+        }
+        if (confirmExit) {
+            AlertDialog(
+                onDismissRequest = { confirmExit = false },
+                title = { Text("Leave this test?") },
+                text = { Text("You’ll lose your place in this session. Scores already recorded will be kept.") },
+                confirmButton = {
+                    OutlinedButton(onClick = {
+                        confirmExit = false
+                        m.session = null
+                    }) { Text("Leave test") }
+                },
+                dismissButton = {
+                    Button(onClick = { confirmExit = false }) { Text("Keep practicing") }
+                }
+            )
         }
         if(m.error.isNotEmpty()) AlertDialog(onDismissRequest={m.error=""},text={Text(m.error)},confirmButton={OutlinedButton(onClick={m.error=""}){Text("Close")}})
     }

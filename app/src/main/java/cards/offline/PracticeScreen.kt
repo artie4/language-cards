@@ -54,12 +54,12 @@ private const val CARD_ANIMATION_MS = 600
         Action("Match pairs"){m.start(Kind.Match)}
     }
 }
-@Composable fun PracticeScreen(m:CardsModel,p:Practice) {
+@Composable fun PracticeScreen(m:CardsModel,p:Practice, exitSession: () -> Unit) {
     if (p.remaining == 0) {
-        PracticeSummary(p, enabled = !m.busy) { m.session = null }
+        PracticeSummary(p, enabled = !m.busy, done = exitSession)
         return
     }
-    OutlinedButton(onClick = { m.session = null }, enabled = !m.busy) { Text("‹ Back") }
+    OutlinedButton(onClick = exitSession, enabled = !m.busy) { Text("‹ Back") }
     val isMatch = p.kind == Kind.Match
     val title = when (p.kind) {
         Kind.Review -> "Review"
