@@ -21,7 +21,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -32,6 +31,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 private const val CARD_ANIMATION_MS = 600
 
@@ -50,7 +50,24 @@ private const val CARD_ANIMATION_MS = 600
             Checkbox(m.recallSound, { m.recallSound = it })
             Text("Recall feedback sounds")
         }
-        Action("Recall check"){m.start(Kind.Recall)}
+        val reason = remember(m.cards, m.selected) {
+            val selected = m.cards.filter { it.folderId in m.selected }.map(Card::item)
+            RecallChoicePool(m.cards.map(Card::item)).unavailableReason(selected)
+        }
+        var showTip by remember { mutableStateOf(false) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Action("Recall check", enabled = reason == null && !m.busy) { m.start(Kind.Recall) }
+            if (reason != null) OutlinedIconButton(
+                onClick = { showTip = true },
+                modifier = Modifier.semantics { contentDescription = "Recall check requirements" }
+            ) { Text("?") }
+        }
+        if (showTip && reason != null) AlertDialog(
+            onDismissRequest = { showTip = false },
+            title = { Text("Recall check requirements") },
+            text = { Text(reason) },
+            confirmButton = { OutlinedButton(onClick = { showTip = false }) { Text("Close") } }
+        )
         Action("Match pairs"){m.start(Kind.Match)}
     }
 }
@@ -76,24 +93,16 @@ private const val CARD_ANIMATION_MS = 600
     }
     if(p.kind==Kind.Match){ MatchBoard(m,p);return }
     val reversed=m.reverse && p.kind==Kind.Review
-    val verifyTranslation = p.proposedTranslations.isNotEmpty()
-    if (m.recallSound) RecallTone(p.index, p.recallFeedback)
-    if (p.kind == Kind.Recall) RecallPrompt(verifyTranslation, p.recallFeedback)
+    val recall = p.kind == Kind.Recall
+    if (recall) {
+        if (m.recallSound) RecallTone(p.index, p.recallFeedback)
+        RecallPrompt(p.recallFeedback)
+    }
     AnimatedContent(p.index,transitionSpec={
         slideInHorizontally(tween(CARD_ANIMATION_MS)) { it/2 } togetherWith
             slideOutHorizontally(tween(CARD_ANIMATION_MS)) { -it/2 }
     },label="Next card") { index ->
         val c=p.cards[index]
-        val feedback = if (index == p.index) p.recallFeedback else null
-        val outline by animateColorAsState(
-            targetValue = when (feedback) {
-                true -> Color(0xff238449)
-                false -> Color(0xffbc344d)
-                null -> Color.Transparent
-            },
-            animationSpec = tween(145),
-            label = "Recall feedback outline"
-        )
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AnimatedContent(p.revealed,transitionSpec={
                 val half = CARD_ANIMATION_MS / 2
@@ -102,36 +111,30 @@ private const val CARD_ANIMATION_MS = 600
                 val turn by transition.animateFloatForFlip()
                 Box(Modifier.graphicsLayer { rotationY=turn;cameraDistance=12*density }) {
                     Face(c, if (reversed) c.translation else c.original,
-                        if (revealed && !verifyTranslation) (if (reversed) c.original else c.translation) else null,
+                        if (revealed && !recall) (if (reversed) c.original else c.translation) else null,
                         if (revealed || (p.kind == Kind.Review && !reversed)) c.transcription else "",
-                        practice = true, outline = outline)
+                        practice = true)
                 }
             }
-            p.proposedTranslations.getOrNull(index)?.let { proposal ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xfff0eafb)
-                ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Proposed translation", style = MaterialTheme.typography.labelMedium)
-                        Text(proposal, style = MaterialTheme.typography.titleMedium)
-                    }
-                }
+            if (recall) {
+                val current = index == p.index
+                RecallOptions(
+                    p.recallOptions[index],
+                    selection = p.recallSelection.takeIf { current },
+                    feedback = p.recallFeedback.takeIf { current },
+                    enabled = current && !m.busy
+                ) { option -> m.answerRecall(p, option) }
             }
         }
     }
-    if(!verifyTranslation && !p.revealed)
-        OutlinedButton(onClick={m.session=p.copy(revealed=true)},enabled=!m.busy){Text("Reveal")}
-    if(p.kind==Kind.Recall) Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-        RecallAnswerButton(false, verifyTranslation, !m.busy, Modifier.weight(1f)) { m.answer(p, false) }
-        RecallAnswerButton(true, verifyTranslation, !m.busy, Modifier.weight(1f)) { m.answer(p, true) }
-    } else Action("Next",!m.busy){m.answer(p,false)}
+    if (!recall) {
+        if (!p.revealed) OutlinedButton(onClick = { m.session = p.copy(revealed = true) }, enabled = !m.busy) { Text("Reveal") }
+        Action("Next", !m.busy) { m.advanceReview(p) }
+    }
 }
 
 @Composable private fun PracticeSummary(session: Practice, enabled: Boolean, done: () -> Unit) {
     val review = session.kind == Kind.Review
-    val selfCheck = session.kind == Kind.Recall && session.proposedTranslations.isEmpty()
     val title = when (session.kind) {
         Kind.Review -> "Review complete"
         Kind.Recall -> "Recall complete"
@@ -140,7 +143,6 @@ private const val CARD_ANIMATION_MS = 600
     val total = session.cards.size
     val result = when {
         review -> "Cards reviewed"
-        selfCheck -> "Marked known"
         session.kind == Kind.Match -> "Correct pairs"
         else -> "Correct answers"
     }
@@ -176,7 +178,7 @@ private const val CARD_ANIMATION_MS = 600
     }
 }
 
-@Composable private fun RecallPrompt(verifyTranslation: Boolean, feedback: Boolean?) {
+@Composable private fun RecallPrompt(feedback: Boolean?) {
     val background = when (feedback) {
         true -> Color(0xffe5f4ea)
         false -> Color(0xffffe8ec)
@@ -190,7 +192,7 @@ private const val CARD_ANIMATION_MS = 600
     val message = when (feedback) {
         true -> "Correct"
         false -> "Incorrect"
-        null -> if (verifyTranslation) "Is this translation correct?" else "Do you know the translation?"
+        null -> "Choose the correct translation"
     }
     Surface(
         modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
@@ -211,38 +213,56 @@ private const val CARD_ANIMATION_MS = 600
     }
 }
 
-@Composable private fun RecallAnswerButton(
-    approve: Boolean,
-    verifyTranslation: Boolean,
+@Composable private fun RecallOptions(
+    options: List<String>,
+    selection: Int?,
+    feedback: Boolean?,
     enabled: Boolean,
-    modifier: Modifier,
-    onClick: () -> Unit
+    answer: (Int) -> Unit
 ) {
-    val label = when {
-        verifyTranslation && approve -> "Accept translation"
-        verifyTranslation -> "Reject translation"
-        approve -> "I know this card"
-        else -> "I do not know this card"
-    }
-    val color = if (approve) Color(0xff237242) else Color(0xffac2e45)
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.heightIn(min = 52.dp).semantics { contentDescription = label },
-        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White)
-    ) {
-        val ink = LocalContentColor.current
-        Canvas(Modifier.size(24.dp)) {
-            val stroke = 2.5.dp.toPx()
-            if (approve) {
-                val joint = Offset(size.width * .40f, size.height * .72f)
-                drawLine(ink, Offset(size.width * .15f, size.height * .48f), joint, stroke, StrokeCap.Round)
-                drawLine(ink, joint, Offset(size.width * .85f, size.height * .26f), stroke, StrokeCap.Round)
-            } else {
-                drawLine(ink, Offset(size.width * .23f, size.height * .23f),
-                    Offset(size.width * .77f, size.height * .77f), stroke, StrokeCap.Round)
-                drawLine(ink, Offset(size.width * .77f, size.height * .23f),
-                    Offset(size.width * .23f, size.height * .77f), stroke, StrokeCap.Round)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth < 300.dp || options.any { it.codePointCount(0, it.length) > 24 }) 1 else 2
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (row in options.indices.chunked(columns)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (index in row) {
+                        val option = options[index]
+                        val length = option.codePointCount(0, option.length)
+                        val fontSize = when {
+                            length > 48 -> 13.sp
+                            length > 24 -> 14.sp
+                            else -> 16.sp
+                        }
+                        val result = feedback.takeIf { selection == index }
+                        val ink = when (result) {
+                            true -> Color(0xff1e633b)
+                            false -> Color(0xff8c2337)
+                            null -> MaterialTheme.colorScheme.onSurface
+                        }
+                        val fill = when (result) {
+                            true -> Color(0xffe5f4ea)
+                            false -> Color(0xffffe8ec)
+                            null -> Color.White
+                        }
+                        val resultDescription = if (result == null) Modifier else Modifier.semantics {
+                            stateDescription = if (result) "Correct answer" else "Incorrect answer"
+                        }
+                        OutlinedButton(
+                            onClick = { answer(index) },
+                            enabled = enabled,
+                            modifier = Modifier.weight(1f).heightIn(min = 52.dp).then(resultDescription),
+                            border = BorderStroke(1.dp, if (result == null) MaterialTheme.colorScheme.outline else ink),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = fill, contentColor = ink,
+                                disabledContainerColor = fill, disabledContentColor = ink
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                        ) {
+                            Text(option, fontSize = fontSize, lineHeight = fontSize * 1.25f,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        }
+                    }
+                }
             }
         }
     }
