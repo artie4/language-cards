@@ -115,9 +115,9 @@ class CardsModel(app: Application): AndroidViewModel(app) {
             val raw = input.bufferedReader(Charsets.UTF_8).use { it.readText() }
             CollectionBackup.decode(raw)
         }
-        db.importBackup(backup)
+        val result = db.importBackup(backup)
         refresh(true)
-        backupStatus = "Imported ${backup.workspaces.size} workspace(s)."
+        backupStatus = "Workspaces processed: ${result.workspaces}. Cards added: ${result.added}. Cards updated: ${result.updated}."
     }
     fun start(kind:Kind) {
         if(busy) return
