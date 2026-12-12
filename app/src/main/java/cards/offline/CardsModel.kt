@@ -123,20 +123,25 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         if(busy) return
         val items=ordered(cards.filter { it.folderId in selected }.map(Card::item),practiceOrder)
         if(items.size < if(kind==Kind.Match) 3 else 1) { error="Select folders with enough cards ("+(if(kind==Kind.Match) 3 else 1)+" minimum)."; return }
-        val proposed = if (kind == Kind.Recall) recallTranslations(items) else emptyList()
-        session=Practice(items,kind,proposedTranslations=proposed).let { if(kind==Kind.Match) it.startRound() else it }
+        val practice = if (kind == Kind.Recall) {
+            val pool = RecallChoicePool(cards.map(Card::item))
+            pool.unavailableReason(items)?.let { error = it; return }
+            Practice(items, kind, recallOptions = pool.questions(items))
+        } else Practice(items, kind)
+        session = if (kind == Kind.Match) practice.startRound() else practice
     }
-    fun answer(expected:Practice,yes:Boolean)=run {
-        if(session!==expected || expected.remaining==0) return@run
-        if (expected.kind != Kind.Recall) {
-            session = expected.copy(index = expected.index + 1, revealed = false)
-            return@run
-        }
-        val answered = expected.recordRecallAnswer(yes)
+    fun advanceReview(expected: Practice) {
+        if (busy || session !== expected || expected.kind != Kind.Review || expected.remaining == 0) return
+        session = expected.copy(index = expected.index + 1, revealed = false)
+    }
+    fun answerRecall(expected: Practice, option: Int) = run {
+        if (session !== expected || expected.kind != Kind.Recall || expected.remaining == 0 ||
+            option !in expected.recallOptions[expected.index].indices) return@run
+        val answered = expected.recordRecallAnswer(option)
         dao.adjustScores(listOf(expected.cards[expected.index].id), if (answered.recallFeedback == true) 1 else -1)
         session = answered
         delay(520)
-        session = answered.copy(index = answered.index + 1, revealed = false, recallFeedback = null)
+        session = answered.copy(index = answered.index + 1, recallSelection = null, recallFeedback = null)
         refresh()
     }
     fun check(expected:Practice)=run {
