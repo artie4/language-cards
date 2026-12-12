@@ -4,8 +4,25 @@ import androidx.room.withTransaction
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-internal data class BackupFolder(val name: String, val cards: List<Card>)
+internal data class BackupCard(
+    val original: String,
+    val translation: String,
+    val transcription: String?,
+    val score: Int,
+    val date: String?,
+    val created: Long?
+) {
+    fun mergeInto(existing: Card): Card = existing.copy(
+        translation = translation,
+        transcription = transcription ?: existing.transcription,
+        score = if (existing.translation == translation) existing.score else 0
+    )
+}
+internal data class BackupFolder(val name: String, val cards: List<BackupCard>)
 internal data class BackupWorkspace(val source: String, val target: String, val folders: List<BackupFolder>)
 internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val activeWorkspace: Int?) {
     fun encode(): String = JSONObject().apply {
@@ -23,10 +40,10 @@ internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val 
                             JSONObject().apply {
                                 put("original", card.original)
                                 put("translation", card.translation)
-                                put("transcription", card.transcription)
+                                put("transcription", card.transcription ?: JSONObject.NULL)
                                 put("score", card.score)
                                 put("date", card.date ?: JSONObject.NULL)
-                                put("created", card.created)
+                                put("created", card.created ?: JSONObject.NULL)
                             }
                         }))
                     }
@@ -46,19 +63,26 @@ internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val 
             require(root.text("format") == FORMAT) { "Choose a Language Cards JSON backup." }
             require(root.integer("version") == VERSION.toLong()) { "Unsupported backup version." }
             val workspaces = root.objects("workspaces") { workspace ->
-                BackupWorkspace(workspace.text("source"), workspace.text("target"), workspace.objects("folders") { folder ->
-                    BackupFolder(folder.text("name"), folder.objects("cards") { card ->
-                        val score = card.integer("score")
+                BackupWorkspace(workspace.nonBlankText("source"), workspace.nonBlankText("target"), workspace.objects("folders") { folder ->
+                    BackupFolder(folder.nonBlankText("name"), folder.objects("cards") { card ->
+                        val score = card.optionalInteger("score") ?: 0L
                         require(score in 0L..30L) { "A backup contains an invalid score." }
                         val date = card.optionalText("date")
-                        require(date == null || Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").matches(date)) { "A backup contains an invalid date." }
-                        Card(folderId = 0, original = card.text("original"), translation = card.text("translation"),
-                            transcription = card.text("transcription"), score = score.toInt(), date = date,
-                            created = card.integer("created"))
+                        if (date != null) parseBackupDate(date)
+                        val created = card.optionalInteger("created")
+                        require(created == null || created >= 0L) { "A backup contains an invalid creation timestamp." }
+                        BackupCard(
+                            original = card.nonBlankText("original"),
+                            translation = card.nonBlankText("translation"),
+                            transcription = card.optionalText("transcription"),
+                            score = score.toInt(),
+                            date = date,
+                            created = created
+                        )
                     })
                 })
             }
-            val active = if (root.get("activeWorkspace") == JSONObject.NULL) null else root.integer("activeWorkspace")
+            val active = root.optionalInteger("activeWorkspace")
             require(active == null || active >= 0 && active < workspaces.size.toLong()) { "Invalid active workspace." }
             return CollectionBackup(workspaces, active?.toInt())
         }
@@ -66,7 +90,17 @@ internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val 
 }
 
 private fun JSONObject.text(key: String) = get(key) as? String ?: error("Expected text for ${key}.")
-private fun JSONObject.optionalText(key: String) = if (get(key) == JSONObject.NULL) null else text(key)
+private fun JSONObject.nonBlankText(key: String) = text(key).also {
+    require(it.isNotBlank()) { "Expected non-empty text for ${key}." }
+}
+private fun JSONObject.optionalText(key: String) = if (isNull(key)) null else text(key)
+private fun JSONObject.optionalInteger(key: String): Long? = if (isNull(key)) null else integer(key)
+private val dateShape = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+private fun backupDateFormat() = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+private fun parseBackupDate(date: String): Date {
+    require(dateShape.matches(date)) { "A backup contains an invalid date." }
+    return backupDateFormat().parse(date) ?: error("A backup contains an invalid date.")
+}
 private fun JSONObject.integer(key: String): Long = when (val value = get(key)) {
     is Int -> value.toLong()
     is Long -> value
@@ -85,22 +119,70 @@ internal suspend fun CardsDb.readBackup(): CollectionBackup = withTransaction {
     CollectionBackup(workspaces.map { workspace ->
         val cards = dao.cards(workspace.id).groupBy(Card::folderId)
         BackupWorkspace(workspace.source, workspace.target, dao.folders(workspace.id).map { folder ->
-            BackupFolder(folder.name, cards[folder.id].orEmpty())
+            BackupFolder(folder.name, cards[folder.id].orEmpty().map { card ->
+                BackupCard(card.original, card.translation, card.transcription, card.score, card.date, card.created)
+            })
         })
     }, active)
 }
 
-internal suspend fun CardsDb.importBackup(backup: CollectionBackup) = withTransaction {
+internal data class ImportResult(val workspaces: Int, val added: Int, val updated: Int)
+
+private fun workspaceKey(source: String, target: String) = source.lowercase(Locale.ROOT) to target.lowercase(Locale.ROOT)
+
+internal suspend fun CardsDb.importBackup(backup: CollectionBackup): ImportResult = withTransaction {
     val dao = store()
-    val ids = backup.workspaces.map { workspace ->
-        val workspaceId = dao.add(Workspace(source = workspace.source, target = workspace.target))
-        for (folder in workspace.folders) {
-            val folderId = dao.add(Folder(workspaceId = workspaceId, name = folder.name))
-            folder.cards.forEachIndexed { index, card ->
-                dao.add(card.copy(folderId = folderId, position = index.toLong()))
+    val activeId = dao.settings()?.workspace
+    val existingWorkspaces = dao.spaces().sortedByDescending { it.id == activeId }
+    val incomingWorkspaces = backup.workspaces.groupBy { workspaceKey(it.source, it.target) }
+    val importedIds = mutableMapOf<Pair<String, String>, Long>()
+    val now = Date()
+    val today = backupDateFormat().format(now)
+    var added = 0
+    var updated = 0
+
+    for ((key, group) in incomingWorkspaces) {
+        val first = group.first()
+        val workspaceId = existingWorkspaces.firstOrNull { workspaceKey(it.source, it.target) == key }?.id
+            ?: dao.add(Workspace(source = first.source, target = first.target))
+        importedIds[key] = workspaceId
+        val existingFolders = dao.folders(workspaceId)
+        val existingCards = dao.cards(workspaceId).groupBy(Card::folderId)
+        val incomingFolders = group.flatMap { it.folders }.groupBy { it.name.lowercase(Locale.ROOT) }
+
+        for ((folderKey, folders) in incomingFolders) {
+            val folderId = existingFolders.firstOrNull { it.name.lowercase(Locale.ROOT) == folderKey }?.id
+                ?: dao.add(Folder(workspaceId = workspaceId, name = folders.first().name))
+            val cardsByOriginal = existingCards[folderId].orEmpty().groupBy { it.original.lowercase(Locale.ROOT) }
+            val incomingCards = folders.flatMap { it.cards }.associateBy { it.original.lowercase(Locale.ROOT) }
+            var position = dao.next(folderId)
+            for ((original, incoming) in incomingCards) {
+                val current = cardsByOriginal[original]?.firstOrNull()
+                if (current == null) {
+                    dao.add(Card(
+                        folderId = folderId, original = incoming.original, translation = incoming.translation,
+                        transcription = incoming.transcription.orEmpty(), score = incoming.score,
+                        date = incoming.date ?: today,
+                        created = incoming.created?.takeIf { it > 0L }
+                            ?: incoming.date?.let { parseBackupDate(it).time } ?: now.time,
+                        position = position++
+                    ))
+                    added++
+                } else {
+                    val merged = incoming.mergeInto(current)
+                    if (merged != current) {
+                        dao.edit(merged)
+                        updated++
+                    }
+                }
             }
         }
-        workspaceId
     }
-    if (ids.isNotEmpty()) dao.select(Settings(workspace = ids[backup.activeWorkspace ?: 0]))
+
+    if (activeId == null && importedIds.isNotEmpty()) {
+        val selected = backup.workspaces.getOrNull(backup.activeWorkspace ?: 0)
+        val selectedId = selected?.let { importedIds[workspaceKey(it.source, it.target)] }
+        dao.select(Settings(workspace = selectedId ?: importedIds.values.first()))
+    }
+    ImportResult(importedIds.size, added, updated)
 }

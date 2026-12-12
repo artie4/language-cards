@@ -211,7 +211,7 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
     Text("Backup", style = MaterialTheme.typography.headlineMedium)
     Text("Export all workspaces, folders, cards, and learning progress to a JSON file.")
     Action("Export backup", !model.busy) { export.launch("language-cards-backup.json") }
-    Text("Import adds workspace copies to this device. Importing the same file again adds another copy.")
+    Text("Import merges matching language pairs, folder names, and original card text, ignoring case. Changing a translation resets that card’s score.")
     Action("Import backup", !model.busy) {
         restore.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
     }
