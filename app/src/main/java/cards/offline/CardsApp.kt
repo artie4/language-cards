@@ -32,7 +32,8 @@ import java.util.Locale
 
 private val violet=Color(0xff6738ad)
 private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
-@Composable fun Action(label:String, enabled:Boolean=true, click:()->Unit) {
+@Composable
+fun Action(label:String, enabled:Boolean=true, click:()->Unit) {
     Button(onClick=click,enabled=enabled,contentPadding=PaddingValues(0.dp),colors=ButtonDefaults.buttonColors(containerColor=Color.Transparent)) {
         val fill = if (enabled) Modifier.background(gradient)
             else Modifier.background(MaterialTheme.colorScheme.surfaceVariant)
@@ -41,7 +42,8 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
         }
     }
 }
-@Composable fun <T> Picker(label:String?, options:List<T>, current:T?, title:(T)->String, choose:(T)->Unit) {
+@Composable
+fun <T> Picker(label:String?, options:List<T>, current:T?, title:(T)->String, choose:(T)->Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick={open=true}) { Text(listOfNotNull(label, current?.let(title) ?: "Choose").joinToString(" · ")) }
@@ -50,7 +52,8 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
         }
     }
 }
-@Composable fun CardsApp(m:CardsModel,retry:()->Unit) {
+@Composable
+fun CardsApp(m:CardsModel,retry:()->Unit) {
     var confirmExit by rememberSaveable { mutableStateOf(false) }
     val exitSession = {
         val session = m.session
@@ -103,7 +106,8 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
         if(m.error.isNotEmpty()) AlertDialog(onDismissRequest={m.error=""},text={Text(m.error)},confirmButton={OutlinedButton(onClick={m.error=""}){Text("Close")}})
     }
 }
-@Composable private fun AppMenu(model: CardsModel) {
+@Composable
+private fun AppMenu(model: CardsModel) {
     var expanded by remember { mutableStateOf(false) }
     var choosingWorkspace by remember { mutableStateOf(false) }
     val close = { expanded = false; choosingWorkspace = false }
@@ -168,7 +172,8 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
     }
 }
 
-@Composable private fun MenuPage(model: CardsModel, page: Page, close: () -> Unit) {
+@Composable
+private fun MenuPage(model: CardsModel, page: Page, close: () -> Unit) {
     val selected = model.page == page
     val shape = RoundedCornerShape(10.dp)
     DropdownMenuItem(
@@ -183,7 +188,8 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
         }
     )
 }
-@Composable private fun WorkspaceHeading(model: CardsModel, active: Workspace) {
+@Composable
+private fun WorkspaceHeading(model: CardsModel, active: Workspace) {
     var expanded by remember { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -225,7 +231,8 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
         }
     }
 }
-@Composable private fun BackupScreen(model: CardsModel) {
+@Composable
+private fun BackupScreen(model: CardsModel) {
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {
         it?.let(model::exportBackup)
     }
@@ -242,10 +249,12 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
     if (model.busy) CircularProgressIndicator()
     if (model.backupStatus.isNotEmpty()) Text(model.backupStatus)
 }
-@Composable private fun Input(label:String,v:String,modifier: Modifier = Modifier,set:(String)->Unit) {
+@Composable
+private fun Input(label:String,v:String,modifier: Modifier = Modifier,set:(String)->Unit) {
     OutlinedTextField(v,set,modifier.fillMaxWidth(),label={Text(label)},singleLine=true)
 }
-@Composable private fun ColumnScope.CollectionScreen(m: CardsModel) {
+@Composable
+private fun ColumnScope.CollectionScreen(m: CardsModel) {
     val workspace = m.workspace
     val activeFolder = m.folders.find { it.id == m.folder }
     val cards = m.cards
@@ -350,7 +359,8 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
     }
 }
 
-@Composable private fun SearchButton(onClick: () -> Unit) {
+@Composable
+private fun SearchButton(onClick: () -> Unit) {
     OutlinedIconButton(
         onClick = onClick,
         modifier = Modifier.semantics { contentDescription = "Search workspace" }
@@ -365,7 +375,8 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
     }
 }
 
-@Composable private fun CollectionSetup(m: CardsModel, folder: Folder?) {
+@Composable
+private fun CollectionSetup(m: CardsModel, folder: Folder?) {
     var newSpace by remember { mutableStateOf(false) }
     var newFolder by remember { mutableStateOf(false) }
     m.workspace?.let { active ->
@@ -387,7 +398,8 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
         Action("Create folder",!m.busy && name.isNotBlank()) { m.newFolder(name);newFolder=false }
     }
 }
-@Composable private fun CardForm(m: CardsModel, c: Card?, close: () -> Unit) {
+@Composable
+private fun CardForm(m: CardsModel, c: Card?, close: () -> Unit) {
     var a by remember { mutableStateOf(c?.original.orEmpty()) };var b by remember { mutableStateOf(c?.translation.orEmpty()) }
     var t by remember { mutableStateOf(c?.transcription.orEmpty()) }
     var dest by remember { mutableLongStateOf(c?.folderId ?: m.folder) }
@@ -419,11 +431,13 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
         },dismissButton={OutlinedButton(onClick={confirm=false}){Text("Cancel")}})
     }
 }
-@Composable private fun RatingDot(item: Item) {
+@Composable
+private fun RatingDot(item: Item) {
     Box(Modifier.size(16.dp).background(Color.hsl(item.score * 4f, .72f, .39f), CircleShape))
 }
 
-@Composable private fun CalendarButton(item: Item) {
+@Composable
+private fun CalendarButton(item: Item) {
     var open by remember { mutableStateOf(false) }
     IconButton(
         onClick = { open = true },
@@ -456,7 +470,8 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
     )
 }
 
-@Composable private fun EditCardButton(onClick: () -> Unit) {
+@Composable
+private fun EditCardButton(onClick: () -> Unit) {
     IconButton(
         onClick = onClick,
         modifier = Modifier.semantics { contentDescription = "Edit card" }
@@ -475,13 +490,15 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
     }
 }
 
-@Composable private fun CardText(text: String, main: Boolean) {
+@Composable
+private fun CardText(text: String, main: Boolean) {
     val long = text.codePointCount(0, text.length) >= 45
     val size = if (main) { if (long) 22 else 28 } else { if (long) 17 else 20 }
     Text(text, fontSize = size.sp, lineHeight = (size + 6).sp)
 }
 
-@Composable fun Face(item: Item, front: String, answer: String?, transcription: String,
+@Composable
+fun Face(item: Item, front: String, answer: String?, transcription: String,
     practice: Boolean = false, onEdit: (() -> Unit)? = null, outline: Color = Color.Transparent) {
     Surface(Modifier.fillMaxWidth().padding(vertical = 3.dp), shape = RoundedCornerShape(14.dp),
         shadowElevation = 4.dp, color = Color.White, border = BorderStroke(3.dp, outline)) {
