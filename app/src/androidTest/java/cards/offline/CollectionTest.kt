@@ -14,17 +14,20 @@ import org.junit.runner.RunWith
 class CollectionTest {
     private lateinit var db: CardsDb
 
-    @Before fun open() {
+    @Before
+    fun open() {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), CardsDb::class.java).build()
     }
 
-    @After fun close() = db.close()
+    @After
+    fun close() = db.close()
 
     private val card = BackupCard("Read", "Читать", "riːd", 17, "2026-01-01", 123L)
     private fun backup(vararg cards: BackupCard, name: String = "Verbs", source: String = "English") =
         CollectionBackup(listOf(BackupWorkspace(source, "Russian", listOf(BackupFolder(name, cards.toList())))), 0)
 
-    @Test fun importIsIdempotentAndRoundTripsUnicode() = runBlocking {
+    @Test
+    fun importIsIdempotentAndRoundTripsUnicode() = runBlocking {
         val data = backup(card)
         assertEquals(ImportResult(1, 1, 0), db.importBackup(data))
         val restored = CollectionBackup.decode(db.readBackup().encode())
@@ -32,7 +35,8 @@ class CollectionTest {
         assertEquals(ImportResult(1, 0, 0), db.importBackup(restored))
     }
 
-    @Test fun mergeRequiresFullCaseInsensitiveMatchAndResetsOnlyChangedTranslations() = runBlocking {
+    @Test
+    fun mergeRequiresFullCaseInsensitiveMatchAndResetsOnlyChangedTranslations() = runBlocking {
         db.importBackup(backup(card))
         val incoming = card.copy(original = "READ", transcription = null, score = 0, date = null, created = null)
         val longer = incoming.copy(original = "Read aloud", translation = "Читать вслух")
@@ -44,7 +48,8 @@ class CollectionTest {
         assertEquals(2, cards.size)
     }
 
-    @Test fun scoresStayBetweenZeroAndThirty() = runBlocking {
+    @Test
+    fun scoresStayBetweenZeroAndThirty() = runBlocking {
         db.importBackup(backup(card))
         val dao = db.store()
         val workspace = dao.spaces().single().id
@@ -55,7 +60,8 @@ class CollectionTest {
         }
     }
 
-    @Test fun migrationRescalesLegacyScoresAndPreservesOtherFields() = runBlocking {
+    @Test
+    fun migrationRescalesLegacyScoresAndPreservesOtherFields() = runBlocking {
         db.importBackup(backup(card))
         val sql = db.openHelper.writableDatabase
         for ((old, expected) in listOf(-1 to 0, 5 to 2, 50 to 15, 100 to 30, 105 to 30)) {
@@ -65,7 +71,8 @@ class CollectionTest {
         }
     }
 
-    @Test fun folderDeletionPreservesSiblingAndItsCards() = runBlocking {
+    @Test
+    fun folderDeletionPreservesSiblingAndItsCards() = runBlocking {
         db.importBackup(backup(card))
         db.importBackup(backup(card, name = "Other"))
         val dao = db.store()
@@ -77,7 +84,8 @@ class CollectionTest {
         assertEquals(id, dao.settings()?.workspace)
     }
 
-    @Test fun wrongConfirmationCannotDeleteAnyData() = runBlocking {
+    @Test
+    fun wrongConfirmationCannotDeleteAnyData() = runBlocking {
         db.importBackup(backup(card))
         val target = db.store().spaces().single()
         for (typed in listOf("", "English", "english -> Russian", "Russian -> English")) {
@@ -87,7 +95,8 @@ class CollectionTest {
         }
     }
 
-    @Test fun workspaceDeletionSwitchesThenLeavesEmptySettings() = runBlocking {
+    @Test
+    fun workspaceDeletionSwitchesThenLeavesEmptySettings() = runBlocking {
         db.importBackup(backup(card))
         db.importBackup(backup(card, source = "Uzbek"))
         val dao = db.store()

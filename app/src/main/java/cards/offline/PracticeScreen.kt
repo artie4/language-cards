@@ -35,7 +35,8 @@ import androidx.compose.ui.unit.sp
 
 private const val CARD_ANIMATION_MS = 600
 
-@Composable fun SetupPractice(m:CardsModel) {
+@Composable
+fun SetupPractice(m:CardsModel) {
     Text("Practice folders",style=MaterialTheme.typography.titleLarge)
     m.folders.forEach { f -> Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
         Checkbox(f.id in m.selected,{ on -> m.selected=if(on)m.selected+f.id else m.selected-f.id })
@@ -71,7 +72,8 @@ private const val CARD_ANIMATION_MS = 600
         Action("Match pairs"){m.start(Kind.Match)}
     }
 }
-@Composable fun PracticeScreen(m:CardsModel,p:Practice, exitSession: () -> Unit) {
+@Composable
+fun PracticeScreen(m:CardsModel,p:Practice, exitSession: () -> Unit) {
     if (p.remaining == 0) {
         PracticeSummary(p, enabled = !m.busy, done = exitSession)
         return
@@ -133,7 +135,8 @@ private const val CARD_ANIMATION_MS = 600
     }
 }
 
-@Composable private fun PracticeSummary(session: Practice, enabled: Boolean, done: () -> Unit) {
+@Composable
+private fun PracticeSummary(session: Practice, enabled: Boolean, done: () -> Unit) {
     val review = session.kind == Kind.Review
     val title = when (session.kind) {
         Kind.Review -> "Review complete"
@@ -178,7 +181,8 @@ private const val CARD_ANIMATION_MS = 600
     }
 }
 
-@Composable private fun RecallPrompt(feedback: Boolean?) {
+@Composable
+private fun RecallPrompt(feedback: Boolean?) {
     val background = when (feedback) {
         true -> Color(0xffe5f4ea)
         false -> Color(0xffffe8ec)
@@ -213,7 +217,8 @@ private const val CARD_ANIMATION_MS = 600
     }
 }
 
-@Composable private fun RecallOptions(
+@Composable
+private fun RecallOptions(
     options: List<String>,
     selection: Int?,
     feedback: Boolean?,
@@ -268,7 +273,8 @@ private const val CARD_ANIMATION_MS = 600
     }
 }
 
-@Composable private fun RecallTone(index: Int, feedback: Boolean?) {
+@Composable
+private fun RecallTone(index: Int, feedback: Boolean?) {
     if (feedback == null) return
     DisposableEffect(index, feedback) {
         val generator = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 35) }.getOrNull()
@@ -277,12 +283,14 @@ private const val CARD_ANIMATION_MS = 600
         onDispose { generator?.release() }
     }
 }
-@Composable private fun androidx.compose.animation.core.Transition<EnterExitState>.animateFloatForFlip(): State<Float> =
+@Composable
+private fun androidx.compose.animation.core.Transition<EnterExitState>.animateFloatForFlip(): State<Float> =
     animateFloat(transitionSpec={tween(CARD_ANIMATION_MS)},label="Flip angle"){state ->
         when(state){ EnterExitState.PreEnter -> -90f; EnterExitState.Visible -> 0f; EnterExitState.PostExit -> 90f }
     }
 
-@Composable private fun MatchBoard(m:CardsModel,p:Practice) {
+@Composable
+private fun MatchBoard(m:CardsModel,p:Practice) {
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Tap a phrase, then its translation.", style = MaterialTheme.typography.bodyMedium)
@@ -304,7 +312,8 @@ private const val CARD_ANIMATION_MS = 600
     }
 }
 
-@Composable private fun MatchTiles(m: CardsModel, p: Practice) {
+@Composable
+private fun MatchTiles(m: CardsModel, p: Practice) {
     key(p.index) {
         val left=remember { mutableStateMapOf<Int,Rect>() }
         val right=remember { mutableStateMapOf<Int,Rect>() }
