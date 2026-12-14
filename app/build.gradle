@@ -6,7 +6,7 @@ plugins {
 android {
     namespace 'cards.offline'
     compileSdk 35
-    buildFeatures { compose true }
+    buildFeatures { compose true; buildConfig true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
@@ -16,8 +16,8 @@ android {
         minSdk 24
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         targetSdk 34
-        versionCode 14
-        versionName '0.1.13'
+        versionCode 15
+        versionName '0.1.14'
     }
 }
 tasks.withType(Test).configureEach {
