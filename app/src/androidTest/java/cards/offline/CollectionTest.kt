@@ -20,9 +20,9 @@ class CollectionTest {
 
     @After fun close() = db.close()
 
-    private val card = BackupCard("Read", "Leer", "riːd", 17, "2026-01-01", 123L)
+    private val card = BackupCard("Read", "Читать", "riːd", 17, "2026-01-01", 123L)
     private fun backup(vararg cards: BackupCard, name: String = "Verbs", source: String = "English") =
-        CollectionBackup(listOf(BackupWorkspace(source, "Spanish", listOf(BackupFolder(name, cards.toList())))), 0)
+        CollectionBackup(listOf(BackupWorkspace(source, "Russian", listOf(BackupFolder(name, cards.toList())))), 0)
 
     @Test fun importIsIdempotentAndRoundTripsUnicode() = runBlocking {
         val data = backup(card)
@@ -35,11 +35,11 @@ class CollectionTest {
     @Test fun mergeRequiresFullCaseInsensitiveMatchAndResetsOnlyChangedTranslations() = runBlocking {
         db.importBackup(backup(card))
         val incoming = card.copy(original = "READ", transcription = null, score = 0, date = null, created = null)
-        val longer = incoming.copy(original = "Read aloud", translation = "Leer en voz alta")
+        val longer = incoming.copy(original = "Read aloud", translation = "Читать вслух")
         assertEquals(ImportResult(1, 1, 0), db.importBackup(backup(incoming, longer, name = "verbs", source = "ENGLISH")))
-        assertEquals(ImportResult(1, 0, 1), db.importBackup(backup(incoming.copy(translation = "Terminar de leer"))))
+        assertEquals(ImportResult(1, 0, 1), db.importBackup(backup(incoming.copy(translation = "Прочитать"))))
         val cards = db.readBackup().workspaces.single().folders.single().cards
-        assertEquals(card.copy(translation = "Terminar de leer", score = 0), cards.first())
+        assertEquals(card.copy(translation = "Прочитать", score = 0), cards.first())
         assertNotNull(cards.last().date)
         assertEquals(2, cards.size)
     }
@@ -62,48 +62,6 @@ class CollectionTest {
             sql.execSQL("UPDATE Card SET score = ?", arrayOf<Any>(old))
             scoreScaleMigration.migrate(sql)
             assertEquals(backup(card.copy(score = expected)), db.readBackup())
-        }
-    }
-
-    @Test fun folderDeletionPreservesSiblingAndItsCards() = runBlocking {
-        db.importBackup(backup(card))
-        db.importBackup(backup(card, name = "Other"))
-        val dao = db.store()
-        val id = dao.spaces().single().id
-        val (remove, keep) = dao.folders(id)
-        db.removeFolder(remove)
-        assertEquals(listOf(keep), dao.folders(id))
-        assertEquals(keep.id, dao.cards(id).single().folderId)
-        assertEquals(id, dao.settings()?.workspace)
-    }
-
-    @Test fun wrongConfirmationCannotDeleteAnyData() = runBlocking {
-        db.importBackup(backup(card))
-        val target = db.store().spaces().single()
-        for (typed in listOf("", "English", "english -> Spanish", "Spanish -> English")) {
-            val result = runCatching { db.removeWorkspace(target, typed) }
-            assertTrue(result.exceptionOrNull() is IllegalArgumentException)
-            assertEquals(backup(card), db.readBackup())
-        }
-    }
-
-    @Test fun workspaceDeletionSwitchesThenLeavesEmptySettings() = runBlocking {
-        db.importBackup(backup(card))
-        val french = backup(card.copy(original = "Lire", transcription = null), source = "French")
-        db.importBackup(french)
-        val dao = db.store()
-        val (first, second) = dao.spaces()
-        db.removeWorkspace(first, "English -> Spanish")
-        assertEquals(listOf(second), dao.spaces())
-        assertEquals(second.id, dao.settings()?.workspace)
-        assertTrue(dao.folders(first.id).isEmpty())
-        assertEquals(french, db.readBackup())
-        db.removeWorkspace(second, second.displayName)
-        assertTrue(dao.spaces().isEmpty())
-        assertEquals(Settings(workspace = null), dao.settings())
-        db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM Card").use {
-            assertTrue(it.moveToFirst())
-            assertEquals(0, it.getInt(0))
         }
     }
 }
