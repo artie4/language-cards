@@ -19,6 +19,16 @@ import org.json.JSONObject
     @Insert suspend fun add(c: Card): Long
     @Update suspend fun edit(c: Card)
     @Delete suspend fun delete(c: Card)
+    @Update suspend fun rename(folder: Folder)
+    @Update suspend fun rename(workspace: Workspace)
+    @Query("DELETE FROM Card WHERE folderId = :id")
+    suspend fun clearFolder(id: Long)
+    @Query("DELETE FROM Card WHERE folderId IN (SELECT id FROM Folder WHERE workspaceId = :id)")
+    suspend fun clearWorkspaceCards(id: Long)
+    @Query("DELETE FROM Folder WHERE workspaceId = :id")
+    suspend fun clearWorkspaceFolders(id: Long)
+    @Delete suspend fun delete(folder: Folder)
+    @Delete suspend fun delete(workspace: Workspace)
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun select(s: Settings)
     @Query("SELECT * FROM Settings LIMIT 1") suspend fun settings(): Settings?
     @Query("SELECT * FROM Workspace ORDER BY id") suspend fun spaces(): List<Workspace>

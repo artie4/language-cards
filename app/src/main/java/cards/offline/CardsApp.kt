@@ -252,8 +252,8 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
     val rows = remember(cards, activeFolder?.id) { cards.filter { it.folderId == activeFolder?.id } }
     val counts = remember(cards) { cards.groupingBy(Card::folderId).eachCount() }
     val folderNames = remember(m.folders) { m.folders.associate { it.id to it.name } }
-    var searching by rememberSaveable { mutableStateOf(false) }
-    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable(workspace?.id) { mutableStateOf(false) }
+    var query by rememberSaveable(workspace?.id) { mutableStateOf("") }
     var adding by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
 
@@ -273,7 +273,9 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 workspace?.let { WorkspaceHeading(m, it) }
-                CollectionSetup(m)
+                key(workspace?.id) {
+                    CollectionSetup(m, if (searching) null else activeFolder)
+                }
                 if (activeFolder != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
@@ -363,10 +365,15 @@ private val gradient=Brush.horizontalGradient(listOf(violet,Color(0xff304fb4)))
     }
 }
 
-@Composable private fun CollectionSetup(m: CardsModel) {
+@Composable private fun CollectionSetup(m: CardsModel, folder: Folder?) {
     var newSpace by remember { mutableStateOf(false) }
     var newFolder by remember { mutableStateOf(false) }
-    if(m.workspace!=null) OutlinedButton(onClick={newSpace=!newSpace}) { Text("New workspace") }
+    m.workspace?.let { active ->
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { newSpace = !newSpace }) { Text("New workspace") }
+            CollectionActions(m, active, folder)
+        }
+    }
     if(m.workspace==null || newSpace) {
         var a by remember { mutableStateOf("") }; var b by remember { mutableStateOf("") }
         Input("Original language",a){a=it.take(2000)}; Input("Translation language",b){b=it.take(2000)}
