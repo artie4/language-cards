@@ -17,4 +17,4 @@ jobs:
           distribution: oracle
           java-version: '21'
       - name: Run JVM tests and compile device tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebugAndroidTest
+        run: ./gradlew --no-daemon --info :app:testDebugUnitTest :app:assembleDebugAndroidTest
