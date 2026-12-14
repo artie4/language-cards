@@ -50,9 +50,9 @@ private const val CARD_ANIMATION_MS = 600
             Checkbox(m.recallSound, { m.recallSound = it })
             Text("Recall feedback sounds")
         }
-        val reason = remember(m.cards, m.selected) {
+        val reason = remember(m.cards, m.selected, m.folders) {
             val selected = m.cards.filter { it.folderId in m.selected }.map(Card::item)
-            RecallChoicePool(m.cards.map(Card::item)).unavailableReason(selected)
+            RecallChoicePool(m.cards.map(Card::item)).unavailableReason(selected, m.folders.associate { it.id to it.name })
         }
         var showTip by remember { mutableStateOf(false) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

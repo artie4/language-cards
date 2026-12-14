@@ -4,7 +4,7 @@ import java.text.Collator
 import java.util.Locale
 
 data class Item(val id: Long, val original: String, val translation: String,
-    val transcription: String, val score: Int, val date: String?, val created: Long)
+    val transcription: String, val score: Int, val date: String?, val created: Long, val folderId: Long)
 enum class Order { Added, Original, Translation, Score, Shuffle }
 enum class Kind { Review, Recall, Match }
 
@@ -13,17 +13,22 @@ private val whitespace = Regex("""\s+""")
 private fun choiceKey(text: String) = text.trim().replace(whitespace, " ").lowercase(Locale.ROOT)
 
 internal class RecallChoicePool(workspace: List<Item>) {
-    private val choices = workspace.map { it.translation }.filter(String::isNotBlank).distinctBy(::choiceKey)
+    private val choicesByFolder = workspace.groupBy(Item::folderId).mapValues { (_, items) ->
+        items.map(Item::translation).filter(String::isNotBlank).associateBy(::choiceKey)
+    }
     private val answersByOriginal = workspace.groupBy { choiceKey(it.original) }.mapValues { (_, cards) ->
         cards.map { choiceKey(it.translation) }.filter(String::isNotEmpty).toSet()
     }
     private fun exclusions(card: Item) = answersByOriginal[choiceKey(card.original)].orEmpty() + choiceKey(card.translation)
 
-    fun unavailableReason(selected: List<Item>): String? = when {
-        selected.size < 4 -> "Select folders with at least four cards to start Recall check."
-        selected.any { choices.size - exclusions(it).size < 3 } ->
-            "Recall needs three distinct alternative translations for every selected card. Add more translations to this workspace."
-        else -> null
+    fun unavailableReason(selected: List<Item>, folderNames: Map<Long, String>): String? {
+        if (selected.isEmpty()) return "Select a folder with at least four distinct translations."
+        val blocked = selected.firstOrNull { card ->
+            val choices = choicesByFolder.getValue(card.folderId)
+            choices.size - exclusions(card).count { it in choices } < 3
+        } ?: return null
+        val name = folderNames[blocked.folderId] ?: "Selected folder"
+        return "$name needs at least four distinct translations. Each card needs three wrong answers from its own folder."
     }
 
     fun questions(cards: List<Item>): List<List<String>> = cards.chunked(4).flatMap { group ->
@@ -34,7 +39,8 @@ internal class RecallChoicePool(workspace: List<Item>) {
     private fun options(card: Item, correctPosition: Int): List<String> {
         val excluded = exclusions(card)
         val length = wordPattern.findAll(card.translation).count()
-        val distractors = choices.filter { choiceKey(it) !in excluded }.shuffled()
+        val distractors = choicesByFolder.getValue(card.folderId)
+            .filterKeys { it !in excluded }.values.shuffled()
             .sortedBy { kotlin.math.abs(wordPattern.findAll(it).count() - length) }
             .take(3)
         return distractors.toMutableList().apply { add(correctPosition, card.translation) }

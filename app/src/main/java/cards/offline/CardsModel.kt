@@ -125,7 +125,7 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         if(items.size < if(kind==Kind.Match) 3 else 1) { error="Select folders with enough cards ("+(if(kind==Kind.Match) 3 else 1)+" minimum)."; return }
         val practice = if (kind == Kind.Recall) {
             val pool = RecallChoicePool(cards.map(Card::item))
-            pool.unavailableReason(items)?.let { error = it; return }
+            pool.unavailableReason(items, folders.associate { it.id to it.name })?.let { error = it; return }
             Practice(items, kind, recallOptions = pool.questions(items))
         } else Practice(items, kind)
         session = if (kind == Kind.Match) practice.startRound() else practice
