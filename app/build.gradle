@@ -14,12 +14,20 @@ android {
     defaultConfig {
         applicationId 'cards.offline'
         minSdk 24
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         targetSdk 34
         versionCode 13
         versionName '0.1.12'
     }
 }
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+}
 dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.0'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.0'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     implementation platform('androidx.compose:compose-bom:2025.05.01')
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.activity:activity-compose:1.10.1'
