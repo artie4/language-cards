@@ -28,5 +28,6 @@ jobs:
         with:
           distribution: oracle
           java-version: '21'
+          cache: gradle
       - name: Run JVM tests and compile device tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebugAndroidTest
+        run: ./gradlew --no-daemon --build-cache :app:testDebugUnitTest :app:assembleDebugAndroidTest

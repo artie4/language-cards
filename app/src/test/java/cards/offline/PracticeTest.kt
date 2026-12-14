@@ -91,7 +91,7 @@ class PracticeTest {
     @Test
     fun searchMatchesWordPrefixesIgnoringCase() {
         assertTrue(matchesWordStart("a dark red shirt", "RED"))
-        assertTrue(matchesWordStart("До свидания", "СВИ"))
+        assertTrue(matchesWordStart("Hasta mañana", "MAÑ"))
         assertFalse(matchesWordStart("credit", "red"))
     }
 }
