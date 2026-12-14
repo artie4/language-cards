@@ -64,4 +64,45 @@ class CollectionTest {
             assertEquals(backup(card.copy(score = expected)), db.readBackup())
         }
     }
+
+    @Test fun folderDeletionPreservesSiblingAndItsCards() = runBlocking {
+        db.importBackup(backup(card))
+        db.importBackup(backup(card, name = "Other"))
+        val dao = db.store()
+        val id = dao.spaces().single().id
+        val (remove, keep) = dao.folders(id)
+        db.removeFolder(remove)
+        assertEquals(listOf(keep), dao.folders(id))
+        assertEquals(keep.id, dao.cards(id).single().folderId)
+        assertEquals(id, dao.settings()?.workspace)
+    }
+
+    @Test fun wrongConfirmationCannotDeleteAnyData() = runBlocking {
+        db.importBackup(backup(card))
+        val target = db.store().spaces().single()
+        for (typed in listOf("", "English", "english -> Russian", "Russian -> English")) {
+            val result = runCatching { db.removeWorkspace(target, typed) }
+            assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+            assertEquals(backup(card), db.readBackup())
+        }
+    }
+
+    @Test fun workspaceDeletionSwitchesThenLeavesEmptySettings() = runBlocking {
+        db.importBackup(backup(card))
+        db.importBackup(backup(card, source = "Uzbek"))
+        val dao = db.store()
+        val (first, second) = dao.spaces()
+        db.removeWorkspace(first, "English -> Russian")
+        assertEquals(listOf(second), dao.spaces())
+        assertEquals(second.id, dao.settings()?.workspace)
+        assertTrue(dao.folders(first.id).isEmpty())
+        assertEquals(backup(card, source = "Uzbek"), db.readBackup())
+        db.removeWorkspace(second, second.displayName)
+        assertTrue(dao.spaces().isEmpty())
+        assertEquals(Settings(workspace = null), dao.settings())
+        db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM Card").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(0, it.getInt(0))
+        }
+    }
 }
