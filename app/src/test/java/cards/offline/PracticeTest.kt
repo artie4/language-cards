@@ -12,7 +12,8 @@ class PracticeTest {
     private val nouns = folder(2)
     private val names = mapOf(1L to "Verbs", 2L to "Nouns")
 
-    @Test fun mixedSessionUsesOnlyLocalChoicesAndBalancesPositions() {
+    @Test
+    fun mixedSessionUsesOnlyLocalChoicesAndBalancesPositions() {
         val pool = RecallChoicePool(verbs + nouns + folder(3))
         val cards = verbs.zip(nouns).flatMap { listOf(it.first, it.second) }
         assertNull(pool.unavailableReason(cards, names))
@@ -25,7 +26,8 @@ class PracticeTest {
         positions.chunked(4).forEach { assertEquals(listOf(0, 1, 2, 3), it.sorted()) }
     }
 
-    @Test fun otherFoldersCannotRescueInsufficientOrAmbiguousChoices() {
+    @Test
+    fun otherFoldersCannotRescueInsufficientOrAmbiguousChoices() {
         val first = verbs.take(3)
         for (group in listOf(first, first + verbs.last().copy(translation = " 1-1 "),
             first + verbs.last().copy(original = "WORD1"))) {
@@ -35,13 +37,15 @@ class PracticeTest {
         }
     }
 
-    @Test fun prefersSimilarWordCounts() {
+    @Test
+    fun prefersSimilarWordCounts() {
         val cards = (1..4).map { verbs[it - 1].copy(translation = "verb$it") }
         val pool = RecallChoicePool(cards + verbs.first().copy(id = 500, original = "other", translation = "two words"))
         assertEquals(cards.map(Item::translation).toSet(), pool.questions(cards).first().toSet())
     }
 
-    @Test fun gradesOnlyChosenAnswerAndRecordsMisses() {
+    @Test
+    fun gradesOnlyChosenAnswerAndRecordsMisses() {
         val p = Practice(verbs, Kind.Recall, recallOptions = listOf(verbs.map(Item::translation)))
         assertEquals(1, p.recordRecallAnswer(0).correct)
         val wrong = p.recordRecallAnswer(2)
@@ -50,7 +54,8 @@ class PracticeTest {
         assertEquals(listOf(verbs.first()), wrong.missedCards)
     }
 
-    @Test fun matchRoundsAlwaysContainThreeToFiveCards() {
+    @Test
+    fun matchRoundsAlwaysContainThreeToFiveCards() {
         for (size in 3..40) {
             var p = Practice(folder(1, size), Kind.Match)
             var count = 0
@@ -64,7 +69,8 @@ class PracticeTest {
         }
     }
 
-    @Test fun matchReassignsTargetsAndLocksCheckedPairs() {
+    @Test
+    fun matchReassignsTargetsAndLocksCheckedPairs() {
         val p = Practice(verbs, Kind.Match, picked = 0).connect(1).copy(picked = 1).connect(1)
         assertEquals(mapOf(1 to 1), p.links)
         assertNull(p.checkedPairResult(1, false))
@@ -75,13 +81,15 @@ class PracticeTest {
         assertEquals(false, result.checkedPairResult(2, true))
     }
 
-    @Test fun orderingPreservesCards() {
+    @Test
+    fun orderingPreservesCards() {
         assertEquals(verbs, ordered(verbs.reversed(), Order.Added))
         assertEquals(verbs.reversed(), ordered(verbs, Order.Score))
         assertEquals(verbs, ordered(verbs, Order.Shuffle).sortedBy(Item::id))
     }
 
-    @Test fun searchMatchesWordPrefixesIgnoringCase() {
+    @Test
+    fun searchMatchesWordPrefixesIgnoringCase() {
         assertTrue(matchesWordStart("a dark red shirt", "RED"))
         assertTrue(matchesWordStart("До свидания", "СВИ"))
         assertFalse(matchesWordStart("credit", "red"))

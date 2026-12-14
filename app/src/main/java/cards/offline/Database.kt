@@ -5,36 +5,79 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import org.json.JSONObject
 
-@Entity data class Workspace(@PrimaryKey(autoGenerate=true) val id: Long=0, val source: String, val target: String)
-@Entity data class Folder(@PrimaryKey(autoGenerate=true) val id: Long=0, val workspaceId: Long, val name: String)
-@Entity data class Card(@PrimaryKey(autoGenerate=true) val id: Long=0, val folderId: Long,
-    val original: String, val translation: String, val transcription: String="", val score: Int=0,
-    val date: String?=null, val created: Long=0, val position: Long=0) {
+@Entity
+data class Workspace(
+    @PrimaryKey(autoGenerate=true)
+    val id: Long=0,
+    val source: String,
+    val target: String
+)
+@Entity
+data class Folder(
+    @PrimaryKey(autoGenerate=true)
+    val id: Long=0,
+    val workspaceId: Long,
+    val name: String
+)
+@Entity
+data class Card(
+    @PrimaryKey(autoGenerate=true)
+    val id: Long=0,
+    val folderId: Long,
+    val original: String,
+    val translation: String,
+    val transcription: String="",
+    val score: Int=0,
+    val date: String?=null,
+    val created: Long=0,
+    val position: Long=0
+) {
     fun item() = Item(id,original,translation,transcription,score,date,created,folderId)
 }
-@Entity data class Settings(@PrimaryKey val id: Int=1, val workspace: Long?)
-@Dao interface Store {
-    @Insert suspend fun add(w: Workspace): Long
-    @Insert suspend fun add(f: Folder): Long
-    @Insert suspend fun add(c: Card): Long
-    @Update suspend fun edit(c: Card)
-    @Delete suspend fun delete(c: Card)
-    @Update suspend fun rename(folder: Folder)
-    @Update suspend fun rename(workspace: Workspace)
+@Entity
+data class Settings(
+    @PrimaryKey
+    val id: Int=1,
+    val workspace: Long?
+)
+@Dao
+interface Store {
+    @Insert
+    suspend fun add(w: Workspace): Long
+    @Insert
+    suspend fun add(f: Folder): Long
+    @Insert
+    suspend fun add(c: Card): Long
+    @Update
+    suspend fun edit(c: Card)
+    @Delete
+    suspend fun delete(c: Card)
+    @Update
+    suspend fun rename(folder: Folder)
+    @Update
+    suspend fun rename(workspace: Workspace)
     @Query("DELETE FROM Card WHERE folderId = :id")
     suspend fun clearFolder(id: Long)
     @Query("DELETE FROM Card WHERE folderId IN (SELECT id FROM Folder WHERE workspaceId = :id)")
     suspend fun clearWorkspaceCards(id: Long)
     @Query("DELETE FROM Folder WHERE workspaceId = :id")
     suspend fun clearWorkspaceFolders(id: Long)
-    @Delete suspend fun delete(folder: Folder)
-    @Delete suspend fun delete(workspace: Workspace)
-    @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun select(s: Settings)
-    @Query("SELECT * FROM Settings LIMIT 1") suspend fun settings(): Settings?
-    @Query("SELECT * FROM Workspace ORDER BY id") suspend fun spaces(): List<Workspace>
-    @Query("SELECT * FROM Folder WHERE workspaceId=:id ORDER BY id") suspend fun folders(id: Long): List<Folder>
-    @Query("SELECT * FROM Card WHERE folderId IN (SELECT id FROM Folder WHERE workspaceId=:id) ORDER BY folderId,position,id") suspend fun cards(id: Long): List<Card>
-    @Query("SELECT COALESCE(MAX(position),0)+1 FROM Card WHERE folderId=:id") suspend fun next(id: Long): Long
+    @Delete
+    suspend fun delete(folder: Folder)
+    @Delete
+    suspend fun delete(workspace: Workspace)
+    @Insert(onConflict=OnConflictStrategy.REPLACE)
+    suspend fun select(s: Settings)
+    @Query("SELECT * FROM Settings LIMIT 1")
+    suspend fun settings(): Settings?
+    @Query("SELECT * FROM Workspace ORDER BY id")
+    suspend fun spaces(): List<Workspace>
+    @Query("SELECT * FROM Folder WHERE workspaceId=:id ORDER BY id")
+    suspend fun folders(id: Long): List<Folder>
+    @Query("SELECT * FROM Card WHERE folderId IN (SELECT id FROM Folder WHERE workspaceId=:id) ORDER BY folderId,position,id")
+    suspend fun cards(id: Long): List<Card>
+    @Query("SELECT COALESCE(MAX(position),0)+1 FROM Card WHERE folderId=:id")
+    suspend fun next(id: Long): Long
     @Query("UPDATE Card SET score=MAX(0,MIN(30,score+:delta)) WHERE id IN (:ids)")
     suspend fun adjustScores(ids: List<Long>, delta: Int)
 }
