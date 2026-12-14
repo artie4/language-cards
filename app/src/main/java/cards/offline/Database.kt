@@ -10,7 +10,7 @@ import org.json.JSONObject
 @Entity data class Card(@PrimaryKey(autoGenerate=true) val id: Long=0, val folderId: Long,
     val original: String, val translation: String, val transcription: String="", val score: Int=0,
     val date: String?=null, val created: Long=0, val position: Long=0) {
-    fun item() = Item(id,original,translation,transcription,score,date,created)
+    fun item() = Item(id,original,translation,transcription,score,date,created,folderId)
 }
 @Entity data class Settings(@PrimaryKey val id: Int=1, val workspace: Long?)
 @Dao interface Store {
