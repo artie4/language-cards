@@ -97,6 +97,34 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         folder=dest; refresh(); done()
     }
     fun delete(c:Card)=run { dao.delete(c); refresh() }
+    fun renameFolder(target: Folder, name: String) = run {
+        require(name.isNotBlank() && target in folders)
+        dao.rename(target.copy(name = name.trim()))
+        refresh()
+    }
+
+    fun renameWorkspace(target: Workspace, source: String, destination: String) = run {
+        require(target == workspace && source.isNotBlank() && destination.isNotBlank())
+        dao.rename(target.copy(source = source.trim(), target = destination.trim()))
+        refresh()
+    }
+
+    fun deleteFolder(target: Folder) = run {
+        require(target in folders)
+        db.removeFolder(target)
+        selected = selected - target.id
+        session = null
+        refresh()
+        if (folder == target.id) folder = folders.firstOrNull()?.id ?: 0
+    }
+
+    fun deleteWorkspace(target: Workspace, typed: String) = run {
+        require(target == workspace)
+        db.removeWorkspace(target, typed)
+        session = null
+        refresh(true)
+    }
+
     fun exportBackup(uri: Uri) = run {
         backupStatus = ""
         val backup = db.readBackup()
