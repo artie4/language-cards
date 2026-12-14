@@ -109,6 +109,7 @@ fun CardsApp(m:CardsModel,retry:()->Unit) {
 @Composable
 private fun AppMenu(model: CardsModel) {
     var expanded by remember { mutableStateOf(false) }
+    var showAbout by rememberSaveable { mutableStateOf(false) }
     var choosingWorkspace by remember { mutableStateOf(false) }
     val close = { expanded = false; choosingWorkspace = false }
     Box {
@@ -168,7 +169,25 @@ private fun AppMenu(model: CardsModel) {
             }
             HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             MenuPage(model, Page.Backup, close)
+            DropdownMenuItem(
+                text = { Text("About", style = MaterialTheme.typography.titleSmall) },
+                modifier = Modifier.padding(horizontal = 8.dp),
+                onClick = {
+                    close()
+                    showAbout = true
+                }
+            )
         }
+    }
+    if (showAbout) {
+        AlertDialog(
+            onDismissRequest = { showAbout = false },
+            title = { Text("About Language Cards") },
+            text = { Text("Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})") },
+            confirmButton = {
+                OutlinedButton(onClick = { showAbout = false }) { Text("Close") }
+            }
+        )
     }
 }
 
