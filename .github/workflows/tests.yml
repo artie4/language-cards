@@ -5,6 +5,18 @@ on:
 permissions:
   contents: read
 jobs:
+  version:
+    name: Check app version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Compare merged app version with the PR base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 .github/check_version.py
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 25
