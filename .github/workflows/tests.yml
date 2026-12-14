@@ -1,0 +1,20 @@
+name: Android tests
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: oracle
+          java-version: '21'
+      - name: Run JVM tests and compile device tests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebugAndroidTest
