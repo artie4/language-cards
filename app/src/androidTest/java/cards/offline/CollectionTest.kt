@@ -114,4 +114,31 @@ class CollectionTest {
             assertEquals(0, it.getInt(0))
         }
     }
+
+    @Test fun nestedFoldersMergeByPathAndDeleteAsABranch() = runBlocking {
+        val data = CollectionBackup(listOf(BackupWorkspace("English", "Spanish",
+            listOf("Past", "Present").map { tense ->
+                BackupFolder("Singular", listOf(card.copy(translation = "Leer")), listOf("Verbs", tense))
+            })), 0)
+        assertEquals(2, db.importBackup(data).added)
+        val restored = CollectionBackup.decode(db.readBackup().encode())
+        assertEquals(0, db.importBackup(restored).added)
+        val id = db.store().spaces().single().id
+        db.removeFolder(db.store().folders(id).single { it.name == "Past" })
+        assertEquals(1, db.store().cards(id).size)
+        assertEquals(listOf("Verbs", "Present"), db.readBackup().workspaces.single().folders.last().parents)
+    }
+
+    @Test fun historyBelongsToWorkspaceAndIsRemovedWithIt() = runBlocking {
+        val dao = db.store()
+        val first = dao.add(Workspace(source = "English", target = "Spanish"))
+        val second = dao.add(Workspace(source = "French", target = "Spanish"))
+        val result = TestResult(workspaceId = first, mode = "Recall", correct = 3, total = 4, best = 2, finished = 123L)
+        dao.record(result)
+        dao.record(result.copy(workspaceId = second, mode = "Match"))
+        assertEquals("Recall", dao.results(first).single().mode)
+        db.removeWorkspace(dao.spaces().first(), "English -> Spanish")
+        assertTrue(dao.results(first).isEmpty())
+        assertEquals("Match", dao.results(second).single().mode)
+    }
 }

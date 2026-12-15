@@ -94,4 +94,40 @@ class PracticeTest {
         assertTrue(matchesWordStart("Hasta mañana", "MAÑ"))
         assertFalse(matchesWordStart("credit", "red"))
     }
+
+    @Test fun siblingPoolIncludesOnlyFoldersWithSameParent() {
+        val selected = verbs.take(1)
+        val pool = RecallChoicePool(selected + nouns + folder(3), mapOf(1L to 8L, 2L to 8L, 3L to 9L))
+        assertNull(pool.unavailableReason(selected, names))
+        // The first noun has the same original and must also be excluded.
+        assertEquals(setOf("1-1", "2-2", "2-3", "2-4"), pool.questions(selected).single().toSet())
+    }
+
+    @Test fun streakResetsAndKeepsPeak() {
+        val options = verbs.map { listOf(it.translation, "wrong") }
+        var p = Practice(verbs, Kind.Recall, recallOptions = options)
+        for ((index, answer) in listOf(0, 0, 1, 0).withIndex()) {
+            p = p.copy(index = index).recordRecallAnswer(answer)
+        }
+        assertEquals(1, p.streak)
+        assertEquals(2, p.best)
+        assertEquals(3, p.correct)
+    }
+
+    @Test fun matchStreakFollowsConnectionOrderAcrossRounds() {
+        val p = Practice(verbs, Kind.Match, streak = 1, best = 1,
+            links = linkedMapOf(3 to 3, 1 to 2, 2 to 1, 0 to 0)).gradedRound()
+        assertEquals(1, p.streak)
+        assertEquals(2, p.best)
+        assertEquals(2, p.correct)
+    }
+
+    @Test fun folderBranchesStopAtThreeLevels() {
+        val rows = listOf(Folder(1, 1, "Verbs"), Folder(2, 1, "Past", 1),
+            Folder(3, 1, "Present", 1), Folder(4, 1, "Singular", 2))
+        val tree = FolderTree(rows)
+        assertEquals(listOf(1L, 2L, 4L, 3L), tree.ordered.map { it.id })
+        assertEquals(setOf(2L, 4L), tree.branch(2))
+        assertThrows(IllegalArgumentException::class.java) { FolderTree(rows + Folder(5, 1, "Extra", 4)) }
+    }
 }

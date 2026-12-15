@@ -35,7 +35,7 @@ internal fun CollectionActions(model: CardsModel, workspace: Workspace, folder: 
     }
     val op = pending ?: return
     val target = if (op.forFolder) requireNotNull(folder) else null
-    val name = target?.name ?: workspace.displayName
+    val name = target?.let { model.tree.label(it.id) } ?: workspace.displayName
     var first by remember(op) { mutableStateOf(target?.name ?: workspace.source) }
     var second by remember(op) { mutableStateOf(workspace.target) }
     var typed by remember(op) { mutableStateOf("") }
@@ -53,8 +53,10 @@ internal fun CollectionActions(model: CardsModel, workspace: Workspace, folder: 
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(name, style = MaterialTheme.typography.titleMedium)
                 if (op.deleting) {
-                    val count = if (target == null) model.cards.size else model.cards.count { it.folderId == target.id }
-                    if (target == null) Text("Folders to delete: ${model.folders.size}")
+                    val ids = target?.let { model.tree.branch(it.id) }
+                    val count = model.cards.count { ids == null || it.folderId in ids }
+                    Text("Folders to delete (including subfolders): ${ids?.size ?: model.folders.size}")
+                    if (target == null) Text("Scoreboard history will also be deleted.")
                     Text("Cards to delete: $count")
                     Text("This permanently deletes the ${if (target == null) "workspace" else "folder"} and its contents. This cannot be undone.")
                     if (target == null) {
