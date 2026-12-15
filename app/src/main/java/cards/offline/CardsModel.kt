@@ -16,10 +16,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Page { Cards, Review, Test, Backup }
+enum class Page { Cards, Review, Test, Scoreboard, Backup }
 class CardsModel(app: Application): AndroidViewModel(app) {
     private val db=Room.databaseBuilder(app,CardsDb::class.java,"cards.sqlite")
-        .addMigrations(scoreScaleMigration)
+        .addMigrations(scoreScaleMigration, folderMigration)
         .build()
     private val dao=db.store()
     var ready by mutableStateOf(false)
@@ -37,6 +37,14 @@ class CardsModel(app: Application): AndroidViewModel(app) {
     var practiceOrder by mutableStateOf(Order.Shuffle)
     var reverse by mutableStateOf(false)
     var recallSound by mutableStateOf(true)
+    var siblings by mutableStateOf(false)
+    var results by mutableStateOf(emptyList<TestResult>())
+    internal var tree by mutableStateOf(FolderTree(emptyList()))
+        private set
+
+    internal fun pool() = RecallChoicePool(cards.map(Card::item),
+        if (siblings) folders.associate { it.id to it.parentId } else null)
+
     var session by mutableStateOf<Practice?>(null)
 
     fun run(action: suspend ()->Unit) {
@@ -54,16 +62,19 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         refresh(true)
         ready=true
     }
-    private suspend fun refresh(reset: Boolean=false) {
+    private suspend fun refresh(reset: Boolean=false, completed: Boolean=false) {
         val nextSpaces=dao.spaces()
         val active=dao.settings()?.workspace
         val nextWorkspace=nextSpaces.find { it.id==active } ?: nextSpaces.firstOrNull()
         val id=nextWorkspace?.id ?: 0
         val nextFolders=dao.folders(id)
         val nextCards=dao.cards(id)
+        val nextResults = if (reset || completed) dao.results(id) else results
         spaces=nextSpaces
         workspace=nextWorkspace
-        folders=nextFolders
+        tree = FolderTree(nextFolders)
+        folders = tree.ordered
+        results = nextResults
         cards=nextCards
         if(reset) { folder=folders.firstOrNull()?.id ?: 0; selected=folders.map { it.id }.toSet() }
     }
@@ -76,8 +87,16 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         refresh(true)
         session = null
     }
-    fun newFolder(name:String)=run {
-        folder=dao.add(Folder(workspaceId=requireNotNull(workspace).id,name=name.trim()))
+    private fun validateFolder(name: String, parent: Long?, except: Long? = null) {
+        require(name.isNotBlank())
+        require(parent == null || tree.paths.getValue(parent).size < 3)
+        require(folders.none { it.id != except && it.parentId == parent && it.name.equals(name.trim(), true) }) {
+            "This folder already exists here."
+        }
+    }
+    fun newFolder(name:String, parent: Long?)=run {
+        validateFolder(name, parent)
+        folder=dao.add(Folder(workspaceId=requireNotNull(workspace).id,name=name.trim(),parentId=parent))
         selected=selected+folder; refresh()
     }
     fun saveCard(old:Card?, dest:Long, a:String,b:String,t:String, done:()->Unit)=run {
@@ -99,6 +118,7 @@ class CardsModel(app: Application): AndroidViewModel(app) {
     fun delete(c:Card)=run { dao.delete(c); refresh() }
     fun renameFolder(target: Folder, name: String) = run {
         require(name.isNotBlank() && target in folders)
+        validateFolder(name, target.parentId, target.id)
         dao.rename(target.copy(name = name.trim()))
         refresh()
     }
@@ -112,10 +132,10 @@ class CardsModel(app: Application): AndroidViewModel(app) {
     fun deleteFolder(target: Folder) = run {
         require(target in folders)
         db.removeFolder(target)
-        selected = selected - target.id
+        selected = selected - tree.branch(target.id)
         session = null
         refresh()
-        if (folder == target.id) folder = folders.firstOrNull()?.id ?: 0
+        if (folders.none { it.id == folder }) folder = folders.firstOrNull()?.id ?: 0
     }
 
     fun deleteWorkspace(target: Workspace, typed: String) = run {
@@ -152,8 +172,8 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         val items=ordered(cards.filter { it.folderId in selected }.map(Card::item),practiceOrder)
         if(items.size < if(kind==Kind.Match) 3 else 1) { error="Select folders with enough cards ("+(if(kind==Kind.Match) 3 else 1)+" minimum)."; return }
         val practice = if (kind == Kind.Recall) {
-            val pool = RecallChoicePool(cards.map(Card::item))
-            pool.unavailableReason(items, folders.associate { it.id to it.name })?.let { error = it; return }
+            val pool = pool()
+            pool.unavailableReason(items, folders.associate { it.id to tree.label(it.id) })?.let { error = it; return }
             Practice(items, kind, recallOptions = pool.questions(items))
         } else Practice(items, kind)
         session = if (kind == Kind.Match) practice.startRound() else practice
@@ -162,30 +182,36 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         if (busy || session !== expected || expected.kind != Kind.Review || expected.remaining == 0) return
         session = expected.copy(index = expected.index + 1, revealed = false)
     }
+    private suspend fun saveResult(p: Practice) {
+        dao.record(TestResult(workspaceId = requireNotNull(workspace).id, mode = p.kind.name,
+            correct = p.correct, total = p.cards.size, best = p.best, finished = System.currentTimeMillis()))
+    }
+
     fun answerRecall(expected: Practice, option: Int) = run {
         if (session !== expected || expected.kind != Kind.Recall || expected.remaining == 0 ||
             option !in expected.recallOptions[expected.index].indices) return@run
         val answered = expected.recordRecallAnswer(option)
-        dao.adjustScores(listOf(expected.cards[expected.index].id), if (answered.recallFeedback == true) 1 else -1)
+        db.withTransaction {
+            dao.adjustScores(listOf(expected.cards[expected.index].id), if (answered.recallFeedback == true) 1 else -1)
+            if (expected.remaining == 1) saveResult(answered)
+        }
         session = answered
         delay(520)
         session = answered.copy(index = answered.index + 1, recallSelection = null, recallFeedback = null)
-        refresh()
+        refresh(completed = expected.remaining == 1)
     }
     fun check(expected:Practice)=run {
         if(session!==expected || expected.checked || expected.links.size!=expected.roundSize) return@run
         val ids=expected.correctIds()
         val mistakes = expected.missedPairs()
+        val graded = expected.gradedRound()
         db.withTransaction {
             if(ids.isNotEmpty()) dao.adjustScores(ids, 1)
             if(mistakes.isNotEmpty()) dao.adjustScores(mistakes.map(Item::id), -1)
+            if (expected.remaining == expected.roundSize) saveResult(graded)
         }
-        session = expected.copy(
-            checked = true,
-            correct = expected.correct + ids.size,
-            missedCards = expected.missedCards + mistakes
-        )
-        refresh()
+        session = graded
+        refresh(completed = expected.remaining == expected.roundSize)
     }
     override fun onCleared() { db.close() }
 }

@@ -12,8 +12,9 @@ private val wordPattern = Regex("""[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['’‘ʻʼ
 private val whitespace = Regex("""\s+""")
 private fun choiceKey(text: String) = text.trim().replace(whitespace, " ").lowercase(Locale.ROOT)
 
-internal class RecallChoicePool(workspace: List<Item>) {
-    private val choicesByFolder = workspace.groupBy(Item::folderId).mapValues { (_, items) ->
+internal class RecallChoicePool(workspace: List<Item>, private val parents: Map<Long, Long?>? = null) {
+    private fun group(id: Long) = if (parents == null) id else parents.getValue(id)
+    private val choicesByFolder = workspace.groupBy { group(it.folderId) }.mapValues { (_, items) ->
         items.map(Item::translation).filter(String::isNotBlank).associateBy(::choiceKey)
     }
     private val answersByOriginal = workspace.groupBy { choiceKey(it.original) }.mapValues { (_, cards) ->
@@ -24,11 +25,12 @@ internal class RecallChoicePool(workspace: List<Item>) {
     fun unavailableReason(selected: List<Item>, folderNames: Map<Long, String>): String? {
         if (selected.isEmpty()) return "Select a folder with at least four distinct translations."
         val blocked = selected.firstOrNull { card ->
-            val choices = choicesByFolder.getValue(card.folderId)
+            val choices = choicesByFolder.getValue(group(card.folderId))
             choices.size - exclusions(card).count { it in choices } < 3
         } ?: return null
         val name = folderNames[blocked.folderId] ?: "Selected folder"
-        return "$name needs at least four distinct translations. Each card needs three wrong answers from its own folder."
+        val scope = if (parents == null) "this folder" else "this folder and its siblings"
+        return "$name needs at least four distinct translations. Each card needs three wrong answers from $scope."
     }
 
     fun questions(cards: List<Item>): List<List<String>> = cards.chunked(4).flatMap { group ->
@@ -39,7 +41,7 @@ internal class RecallChoicePool(workspace: List<Item>) {
     private fun options(card: Item, correctPosition: Int): List<String> {
         val excluded = exclusions(card)
         val length = wordPattern.findAll(card.translation).count()
-        val distractors = choicesByFolder.getValue(card.folderId)
+        val distractors = choicesByFolder.getValue(group(card.folderId))
             .filterKeys { it !in excluded }.values.shuffled()
             .sortedBy { kotlin.math.abs(wordPattern.findAll(it).count() - length) }
             .take(3)
@@ -63,11 +65,23 @@ data class Practice(val cards: List<Item>, val kind: Kind, val index: Int = 0,
     val picked: Int? = null, val checked: Boolean = false,
     val recallOptions: List<List<String>> = emptyList(),
     val recallSelection: Int? = null, val recallFeedback: Boolean? = null,
-    val missedCards: List<Item> = emptyList()) {
+    val missedCards: List<Item> = emptyList(),
+    val streak: Int = 0, val best: Int = 0) {
+    private fun scored(hit: Boolean): Practice {
+        val next = if (hit) streak + 1 else 0
+        return copy(streak = next, best = maxOf(best, next), correct = correct + if (hit) 1 else 0)
+    }
+
+    fun gradedRound(): Practice {
+        require(!checked && links.size == roundSize)
+        return links.entries.fold(this) { state, (left, right) ->
+            state.scored(matches(left, right))
+        }.copy(checked = true, missedCards = missedCards + missedPairs())
+    }
     fun recordRecallAnswer(option: Int): Practice {
         val accepted = recallOptions[index][option] == cards[index].translation
-        return if (accepted) copy(recallSelection = option, recallFeedback = true, correct = correct + 1)
-        else copy(recallSelection = option, recallFeedback = false, missedCards = missedCards + cards[index])
+        return scored(accepted).copy(recallSelection = option, recallFeedback = accepted,
+            missedCards = if (accepted) missedCards else missedCards + cards[index])
     }
     val remaining get() = cards.size-index
     val roundSize get() = if (remaining <= 5) remaining else minOf(5, remaining-3)
@@ -76,7 +90,7 @@ data class Practice(val cards: List<Item>, val kind: Kind, val index: Int = 0,
     fun connect(target: Int): Practice {
         val source = picked ?: return this
         if (checked) return this
-        return copy(links=links.filterValues { it != target } + (source to target), picked=null)
+        return copy(links=links.filterValues { it != target } - source + (source to target), picked=null)
     }
     fun matches(left: Int, right: Int) = cards[index+left].translation == cards[index+right].translation
     fun checkedPairResult(tile: Int, translationSide: Boolean): Boolean? {

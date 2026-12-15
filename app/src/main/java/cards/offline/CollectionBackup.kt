@@ -22,12 +22,12 @@ internal data class BackupCard(
         score = if (existing.translation == translation) existing.score else 0
     )
 }
-internal data class BackupFolder(val name: String, val cards: List<BackupCard>)
+internal data class BackupFolder(val name: String, val cards: List<BackupCard>, val parents: List<String> = emptyList())
 internal data class BackupWorkspace(val source: String, val target: String, val folders: List<BackupFolder>)
 internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val activeWorkspace: Int?) {
     fun encode(): String = JSONObject().apply {
         put("format", FORMAT)
-        put("version", VERSION)
+        put("version", if (workspaces.any { w -> w.folders.any { it.parents.isNotEmpty() } }) 2 else 1)
         put("activeWorkspace", activeWorkspace ?: JSONObject.NULL)
         put("workspaces", JSONArray(workspaces.map { workspace ->
             JSONObject().apply {
@@ -36,6 +36,7 @@ internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val 
                 put("folders", JSONArray(workspace.folders.map { folder ->
                     JSONObject().apply {
                         put("name", folder.name)
+                        if (folder.parents.isNotEmpty()) put("parents", JSONArray(folder.parents))
                         put("cards", JSONArray(folder.cards.map { card ->
                             JSONObject().apply {
                                 put("original", card.original)
@@ -54,14 +55,13 @@ internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val 
 
     companion object {
         private const val FORMAT = "language-cards-backup"
-        private const val VERSION = 1
 
         fun decode(raw: String): CollectionBackup {
             val input = JSONTokener(raw.removePrefix("\uFEFF"))
             val root = input.nextValue() as? JSONObject ?: error("Choose a Language Cards JSON backup.")
             require(input.nextClean() == '\u0000') { "Unexpected data after the backup." }
             require(root.text("format") == FORMAT) { "Choose a Language Cards JSON backup." }
-            require(root.integer("version") == VERSION.toLong()) { "Unsupported backup version." }
+            require(root.integer("version") in 1L..2L) { "Unsupported backup version." }
             val workspaces = root.objects("workspaces") { workspace ->
                 BackupWorkspace(workspace.nonBlankText("source"), workspace.nonBlankText("target"), workspace.objects("folders") { folder ->
                     BackupFolder(folder.nonBlankText("name"), folder.objects("cards") { card ->
@@ -79,6 +79,10 @@ internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val 
                             date = date,
                             created = created
                         )
+                    }, if (!folder.has("parents")) emptyList() else {
+                        val path = folder.getJSONArray("parents")
+                        require(path.length() <= 2) { "Folders support three levels." }
+                        List(path.length()) { (path.get(it) as String).also { name -> require(name.isNotBlank()) } }
                     })
                 })
             }
@@ -118,10 +122,11 @@ internal suspend fun CardsDb.readBackup(): CollectionBackup = withTransaction {
     val active = workspaces.indexOfFirst { it.id == activeId }.takeIf { it >= 0 }
     CollectionBackup(workspaces.map { workspace ->
         val cards = dao.cards(workspace.id).groupBy(Card::folderId)
-        BackupWorkspace(workspace.source, workspace.target, dao.folders(workspace.id).map { folder ->
+        val tree = FolderTree(dao.folders(workspace.id))
+        BackupWorkspace(workspace.source, workspace.target, tree.ordered.map { folder ->
             BackupFolder(folder.name, cards[folder.id].orEmpty().map { card ->
                 BackupCard(card.original, card.translation, card.transcription, card.score, card.date, card.created)
-            })
+            }, tree.paths.getValue(folder.id).dropLast(1))
         })
     }, active)
 }
@@ -146,13 +151,23 @@ internal suspend fun CardsDb.importBackup(backup: CollectionBackup): ImportResul
         val workspaceId = existingWorkspaces.firstOrNull { workspaceKey(it.source, it.target) == key }?.id
             ?: dao.add(Workspace(source = first.source, target = first.target))
         importedIds[key] = workspaceId
-        val existingFolders = dao.folders(workspaceId)
+        val ids = mutableMapOf<Pair<Long?, String>, Long>()
+        for (folder in dao.folders(workspaceId)) {
+            ids.putIfAbsent(folder.parentId to folder.name.lowercase(Locale.ROOT), folder.id)
+        }
         val existingCards = dao.cards(workspaceId).groupBy(Card::folderId)
-        val incomingFolders = group.flatMap { it.folders }.groupBy { it.name.lowercase(Locale.ROOT) }
+        val incomingFolders = group.flatMap { it.folders }.groupBy { f -> (f.parents + f.name).map { it.lowercase(Locale.ROOT) } }
 
-        for ((folderKey, folders) in incomingFolders) {
-            val folderId = existingFolders.firstOrNull { it.name.lowercase(Locale.ROOT) == folderKey }?.id
-                ?: dao.add(Folder(workspaceId = workspaceId, name = folders.first().name))
+        for (folders in incomingFolders.values) {
+            val firstFolder = folders.first()
+            require(firstFolder.parents.size <= 2)
+            var parent: Long? = null
+            for (name in firstFolder.parents + firstFolder.name) {
+                parent = ids.getOrPut(parent to name.lowercase(Locale.ROOT)) {
+                    dao.add(Folder(workspaceId = workspaceId, name = name, parentId = parent))
+                }
+            }
+            val folderId = requireNotNull(parent)
             val cardsByOriginal = existingCards[folderId].orEmpty().groupBy { it.original.lowercase(Locale.ROOT) }
             val incomingCards = folders.flatMap { it.cards }.associateBy { it.original.lowercase(Locale.ROOT) }
             var position = dao.next(folderId)

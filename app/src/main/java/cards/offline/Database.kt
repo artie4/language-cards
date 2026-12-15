@@ -17,7 +17,19 @@ data class Folder(
     @PrimaryKey(autoGenerate=true)
     val id: Long=0,
     val workspaceId: Long,
-    val name: String
+    val name: String,
+    val parentId: Long? = null
+)
+
+@Entity
+data class TestResult(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val workspaceId: Long,
+    val mode: String,
+    val correct: Int,
+    val total: Int,
+    val best: Int,
+    val finished: Long
 )
 @Entity
 data class Card(
@@ -42,6 +54,12 @@ data class Settings(
 )
 @Dao
 interface Store {
+    @Insert
+    suspend fun record(result: TestResult)
+    @Query("SELECT * FROM TestResult WHERE workspaceId=:id ORDER BY id DESC")
+    suspend fun results(id: Long): List<TestResult>
+    @Query("DELETE FROM TestResult WHERE workspaceId=:id")
+    suspend fun clearResults(id: Long)
     @Insert
     suspend fun add(w: Workspace): Long
     @Insert
@@ -81,8 +99,18 @@ interface Store {
     @Query("UPDATE Card SET score=MAX(0,MIN(30,score+:delta)) WHERE id IN (:ids)")
     suspend fun adjustScores(ids: List<Long>, delta: Int)
 }
-@Database(entities=[Workspace::class,Folder::class,Card::class,Settings::class],version=2,exportSchema=false)
+@Database(entities=[Workspace::class,Folder::class,Card::class,Settings::class,TestResult::class],version=3,exportSchema=false)
 abstract class CardsDb: RoomDatabase() { abstract fun store(): Store }
+
+val folderMigration = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Folder ADD COLUMN parentId INTEGER")
+        db.execSQL("""CREATE TABLE TestResult (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, workspaceId INTEGER NOT NULL,
+            mode TEXT NOT NULL, correct INTEGER NOT NULL, total INTEGER NOT NULL,
+            best INTEGER NOT NULL, finished INTEGER NOT NULL)""")
+    }
+}
 
 val scoreScaleMigration = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {

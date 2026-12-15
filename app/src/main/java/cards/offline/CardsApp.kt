@@ -81,6 +81,7 @@ fun CardsApp(m:CardsModel,retry:()->Unit) {
                         when(m.page) {
                             Page.Cards -> CollectionScreen(m)
                             Page.Backup -> BackupScreen(m)
+                            Page.Scoreboard -> Scoreboard(m)
                             else -> SetupPractice(m)
                         }
                     }
@@ -160,7 +161,7 @@ private fun AppMenu(model: CardsModel) {
             }
             val sections = listOf(
                 "Collection" to listOf(Page.Cards),
-                "Practice" to listOf(Page.Review, Page.Test)
+                "Practice" to listOf(Page.Review, Page.Test, Page.Scoreboard)
             )
             for ((label, pages) in sections) {
                 Text(label, Modifier.padding(start = 16.dp, top = 8.dp),
@@ -259,9 +260,9 @@ private fun BackupScreen(model: CardsModel) {
         it?.let(model::importBackup)
     }
     Text("Backup", style = MaterialTheme.typography.headlineMedium)
-    Text("Export all workspaces, folders, cards, and learning progress to a JSON file.")
+    Text("Export all workspaces, folders, cards, and card scores to a JSON file. Scoreboard history stays on this device.")
     Action("Export backup", !model.busy) { export.launch("language-cards-backup.json") }
-    Text("Import merges matching language pairs, folder names, and original card text, ignoring case. Changing a translation resets that card’s score.")
+    Text("Import merges matching language pairs, folder paths, and original card text, ignoring case. Changing a translation resets that card’s score.")
     Action("Import backup", !model.busy) {
         restore.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
     }
@@ -279,7 +280,7 @@ private fun ColumnScope.CollectionScreen(m: CardsModel) {
     val cards = m.cards
     val rows = remember(cards, activeFolder?.id) { cards.filter { it.folderId == activeFolder?.id } }
     val counts = remember(cards) { cards.groupingBy(Card::folderId).eachCount() }
-    val folderNames = remember(m.folders) { m.folders.associate { it.id to it.name } }
+    val folderNames = remember(m.folders) { m.folders.associate { it.id to m.tree.label(it.id) } }
     var searching by rememberSaveable(workspace?.id) { mutableStateOf(false) }
     var query by rememberSaveable(workspace?.id) { mutableStateOf("") }
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -308,7 +309,7 @@ private fun ColumnScope.CollectionScreen(m: CardsModel) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
                             if (searching) Text("Search workspace", style = MaterialTheme.typography.titleMedium)
-                            else Picker(null, m.folders, activeFolder, { "${it.name} · ${counts[it.id] ?: 0}" }) {
+                            else Picker(null, m.folders, activeFolder, { "${m.tree.label(it.id)} · ${counts[it.id] ?: 0}" }) {
                                 if (!m.busy) m.folder = it.id
                             }
                         }
@@ -413,8 +414,11 @@ private fun CollectionSetup(m: CardsModel, folder: Folder?) {
     OutlinedButton(onClick={newFolder=!newFolder}) { Text("New folder") }
     if(newFolder || m.folders.isEmpty()) {
         var name by remember { mutableStateOf("") }
+        var parent by remember(m.folders) { mutableLongStateOf(0L) }
+        val options = listOf(0L) + m.folders.map { it.id }.filter { m.tree.paths.getValue(it).size < 3 }
+        Picker("Parent", options, parent, { if (it == 0L) "Top level" else m.tree.label(it) }) { parent = it }
         Input("Folder name",name){name=it.take(2000)}
-        Action("Create folder",!m.busy && name.isNotBlank()) { m.newFolder(name);newFolder=false }
+        Action("Create folder",!m.busy && name.isNotBlank()) { m.newFolder(name, parent.takeIf { it != 0L });newFolder=false }
     }
 }
 @Composable
@@ -432,7 +436,7 @@ private fun CardForm(m: CardsModel, c: Card?, close: () -> Unit) {
     Input(m.workspace!!.source, a, originalModifier) { a = it }
     Input(m.workspace!!.target, b) { b = it }
     Input("Transcription (optional)", t) { t = it }
-    if(c!=null) Picker("Save in folder",m.folders,m.folders.find { it.id==dest },{it.name}){dest=it.id}
+    if(c!=null) Picker("Save in folder",m.folders,m.folders.find { it.id==dest },{m.tree.label(it.id)}){dest=it.id}
     Action(if(c==null)"Add card" else "Save changes",!m.busy && a.isNotBlank() && b.isNotBlank()){
         m.saveCard(c, dest, a, b, t) {
             if (c == null) {

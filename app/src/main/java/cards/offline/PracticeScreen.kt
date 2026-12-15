@@ -38,22 +38,43 @@ private const val CARD_ANIMATION_MS = 600
 @Composable
 fun SetupPractice(m:CardsModel) {
     Text("Practice folders",style=MaterialTheme.typography.titleLarge)
-    m.folders.forEach { f -> Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-        Checkbox(f.id in m.selected,{ on -> m.selected=if(on)m.selected+f.id else m.selected-f.id })
-        Text(f.name+" ("+m.cards.count { it.folderId==f.id }+")")
-    } }
+    val counts = remember(m.cards) { m.cards.groupingBy(Card::folderId).eachCount() }
+    val size = m.selected.sumOf { counts[it] ?: 0 }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton({ m.selected = m.folders.map { it.id }.toSet() }, enabled = m.selected.size < m.folders.size) { Text("Select all") }
+        TextButton({ m.selected = emptySet() }, enabled = m.selected.isNotEmpty()) { Text("Deselect all") }
+        Text("$size cards", style = MaterialTheme.typography.labelLarge)
+    }
+    for (f in m.folders) {
+        val depth = m.tree.paths.getValue(f.id).size - 1
+        val ids = remember(m.tree, f.id) { m.tree.branch(f.id) }
+        Row(Modifier.padding(start = (depth * 20).dp), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(f.id in m.selected, { m.selected = if (it) m.selected + f.id else m.selected - f.id })
+            Text("${f.name} (${counts[f.id] ?: 0})", Modifier.weight(1f))
+            if (ids.size > 1) {
+                val all = m.selected.containsAll(ids)
+                TextButton({ m.selected = if (all) m.selected - ids else m.selected + ids }) {
+                    Text(if (all) "Clear group" else "Select group")
+                }
+            }
+        }
+    }
     Picker("Session order",Order.entries,m.practiceOrder,{if(it==Order.Shuffle)"Shuffle before session" else it.name}){m.practiceOrder=it}
     if(m.page==Page.Review) {
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(m.reverse,{m.reverse=it});Text("Translation first")}
-        Action("Start review"){m.start(Kind.Review)}
+        Action("Start review", size > 0 && !m.busy){m.start(Kind.Review)}
     } else {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Checkbox(m.recallSound, { m.recallSound = it })
             Text("Recall feedback sounds")
         }
-        val reason = remember(m.cards, m.selected, m.folders) {
+        Picker("Recall answers", listOf(false, true), m.siblings,
+            { if (it) "Folder + siblings" else "Current folder" }) { m.siblings = it }
+        Text(if (m.siblings) "Wrong answers can also come from folders with the same parent, even if unchecked. Only selected cards are tested."
+            else "Wrong answers come only from the question’s folder.", style = MaterialTheme.typography.bodySmall)
+        val reason = remember(m.cards, m.selected, m.folders, m.siblings) {
             val selected = m.cards.filter { it.folderId in m.selected }.map(Card::item)
-            RecallChoicePool(m.cards.map(Card::item)).unavailableReason(selected, m.folders.associate { it.id to it.name })
+            m.pool().unavailableReason(selected, m.folders.associate { it.id to m.tree.label(it.id) })
         }
         var showTip by remember { mutableStateOf(false) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -69,7 +90,7 @@ fun SetupPractice(m:CardsModel) {
             text = { Text(reason) },
             confirmButton = { OutlinedButton(onClick = { showTip = false }) { Text("Close") } }
         )
-        Action("Match pairs"){m.start(Kind.Match)}
+        Action("Match pairs", size >= 3 && !m.busy){m.start(Kind.Match)}
     }
 }
 @Composable
@@ -78,7 +99,13 @@ fun PracticeScreen(m:CardsModel,p:Practice, exitSession: () -> Unit) {
         PracticeSummary(p, enabled = !m.busy, done = exitSession)
         return
     }
-    OutlinedButton(onClick = exitSession, enabled = !m.busy) { Text("‹ Back") }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = exitSession, enabled = !m.busy) { Text("‹ Back") }
+        if (p.kind != Kind.Review) Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+            Text("🔥 ${p.streak} streak  ·  Best ${p.best}", Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelLarge)
+        }
+    }
     val isMatch = p.kind == Kind.Match
     val title = when (p.kind) {
         Kind.Review -> "Review"
@@ -159,6 +186,7 @@ private fun PracticeSummary(session: Practice, enabled: Boolean, done: () -> Uni
             Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
             Text(if (review) "$total" else "${session.correct} of $total",
                 style = MaterialTheme.typography.displaySmall, color = Color.White)
+            if (!review) Text("Best streak · ${session.best}", color = Color.White)
             Text(result, style = MaterialTheme.typography.bodyMedium, color = Color(0xffeee9fa))
         }
     }
@@ -361,5 +389,42 @@ private fun MatchTiles(m: CardsModel, p: Practice) {
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun Scoreboard(m: CardsModel) {
+    var mode by remember { mutableStateOf(Kind.Recall) }
+    val modes = listOf(Kind.Recall, Kind.Match)
+    Text("Scoreboard", style = MaterialTheme.typography.headlineSmall)
+    TabRow(selectedTabIndex = modes.indexOf(mode)) {
+        for (kind in modes) Tab(selected = mode == kind, onClick = { mode = kind },
+            text = { Text(if (kind == Kind.Recall) "Recall check" else "Match pairs") })
+    }
+    val runs = remember(mode, m.results) { m.results.filter { it.mode == mode.name } }
+    if (runs.isEmpty()) {
+        Text("Finish a test in this mode to set your first record.")
+        Action("Go to tests") { m.page = Page.Test }
+        return
+    }
+    val hits = runs.sumOf { it.correct.toLong() }
+    val total = runs.sumOf { it.total.toLong() }
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.fillMaxWidth().background(Brush.horizontalGradient(
+            listOf(Color(0xff5c329a), Color(0xff304fb4)))).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("🔥 Best streak", color = Color.White)
+            Text("${runs.maxOf { it.best }} in a row", color = Color.White, style = MaterialTheme.typography.headlineMedium)
+            Text("${runs.size} completed  ·  ${100 * hits / total}% accuracy", color = Color.White)
+            Text("${runs.count { it.correct == it.total }} perfect sessions", color = Color.White)
+        }
+    }
+    Text("Recent sessions", style = MaterialTheme.typography.titleMedium)
+    val format = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT) }
+    for (run in runs.take(10)) {
+        Text(format.format(java.util.Date(run.finished)), style = MaterialTheme.typography.bodySmall)
+        Text("${run.correct} / ${run.total} correct  ·  Best streak ${run.best}",
+            style = MaterialTheme.typography.titleMedium)
+        HorizontalDivider()
     }
 }
