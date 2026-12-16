@@ -25,4 +25,36 @@ internal class FolderTree(folders: List<Folder>) {
         add(id)
         for (child in children[id].orEmpty()) addAll(branch(child.id))
     }
+
+    fun visible(collapsed: Set<Long>): List<Folder> = buildList {
+        fun appendChildren(parent: Long?) {
+            for (folder in children[parent].orEmpty()) {
+                add(folder)
+                if (folder.id !in collapsed) appendChildren(folder.id)
+            }
+        }
+        appendChildren(null)
+    }
+
+    fun group(id: Long, counts: Map<Long, Int>): PracticeGroup {
+        val ids = branch(id)
+        // Empty containers inherit their state from their children.
+        val selectable = ids.filter { it in counts || children[it].isNullOrEmpty() }
+        return PracticeGroup(ids, selectable, ids.sumOf { counts[it] ?: 0 })
+    }
+}
+
+internal class PracticeGroup(
+    private val ids: Set<Long>,
+    private val selectable: List<Long>,
+    val total: Int
+) {
+    val hasChildren = ids.size > 1
+    fun checked(selected: Set<Long>): Boolean? = when (selectable.count { it in selected }) {
+        0 -> false
+        selectable.size -> true
+        else -> null
+    }
+
+    fun toggle(selected: Set<Long>) = if (checked(selected) == true) selected - ids else selected + ids
 }

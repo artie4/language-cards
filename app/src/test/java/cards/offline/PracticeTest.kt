@@ -114,12 +114,23 @@ class PracticeTest {
         assertEquals(3, p.correct)
     }
 
-    @Test fun matchStreakFollowsConnectionOrderAcrossRounds() {
+    @Test
+    fun mixedRoundResetsStreakEvenWhenLastPairIsCorrect() {
         val p = Practice(verbs, Kind.Match, streak = 1, best = 1,
             links = linkedMapOf(3 to 3, 1 to 2, 2 to 1, 0 to 0)).gradedRound()
-        assertEquals(1, p.streak)
-        assertEquals(2, p.best)
+        assertEquals(0, p.streak)
+        assertEquals(1, p.best)
         assertEquals(2, p.correct)
+        assertEquals(listOf(verbs[1], verbs[2]), p.missedCards)
+    }
+
+    @Test
+    fun perfectRoundAddsOneToStreakAndCountsEveryPair() {
+        val p = Practice(verbs, Kind.Match, streak = 1, best = 1, correct = 4,
+            links = verbs.indices.associateWith { it }).gradedRound()
+        assertEquals(2, p.streak)
+        assertEquals(2, p.best)
+        assertEquals(8, p.correct)
     }
 
     @Test fun folderBranchesStopAtThreeLevels() {
@@ -129,5 +140,34 @@ class PracticeTest {
         assertEquals(listOf(1L, 2L, 4L, 3L), tree.ordered.map { it.id })
         assertEquals(setOf(2L, 4L), tree.branch(2))
         assertThrows(IllegalArgumentException::class.java) { FolderTree(rows + Folder(5, 1, "Extra", 4)) }
+    }
+
+    private val tree = FolderTree(listOf(
+        Folder(1, 1, "Verbs"), Folder(2, 1, "Base", 1), Folder(3, 1, "Simple", 2),
+        Folder(4, 1, "Compound", 2), Folder(5, 1, "Past", 1), Folder(6, 1, "Nouns")
+    ))
+
+    @Test
+    fun collapsingRetainsNestedExpansionStateAndOtherRoots() {
+        assertEquals(listOf(1L, 6L), tree.visible(setOf(1L, 2L)).map { it.id })
+        assertEquals(listOf(1L, 2L, 5L, 6L), tree.visible(setOf(2L)).map { it.id })
+        assertEquals(tree.ordered, tree.visible(emptySet()))
+    }
+
+    @Test
+    fun branchTotalsAndSelectionIncludeDirectCardsAndAllDescendants() {
+        val counts = mapOf(1L to 2, 3L to 54, 4L to 22, 5L to 21, 6L to 5)
+        val root = tree.group(1, counts)
+        val base = tree.group(2, counts)
+        assertEquals(76, base.total)
+        assertEquals(99, root.total)
+        assertEquals(true, base.checked(setOf(3L, 4L)))
+        assertEquals(false, base.checked(setOf(2L)))
+        assertNull(base.checked(setOf(3L)))
+        val all = root.toggle(setOf(3L, 6L))
+        assertEquals((1L..6L).toSet(), all)
+        assertNull(root.checked(all - 1L))
+        assertEquals(setOf(1L, 5L, 6L), base.toggle(all))
+        assertEquals(setOf(6L), root.toggle(all))
     }
 }

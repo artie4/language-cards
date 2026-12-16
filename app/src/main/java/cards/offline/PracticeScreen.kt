@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -45,17 +46,34 @@ fun SetupPractice(m:CardsModel) {
         TextButton({ m.selected = emptySet() }, enabled = m.selected.isNotEmpty()) { Text("Deselect all") }
         Text("$size cards", style = MaterialTheme.typography.labelLarge)
     }
-    for (f in m.folders) {
+    var collapsed by remember(m.workspace?.id) { mutableStateOf(emptySet<Long>()) }
+    val visible = remember(m.tree, collapsed) { m.tree.visible(collapsed) }
+    for (f in visible) key(f.id) {
         val depth = m.tree.paths.getValue(f.id).size - 1
-        val ids = remember(m.tree, f.id) { m.tree.branch(f.id) }
+        val group = remember(m.tree, counts) { m.tree.group(f.id, counts) }
+        val expanded = f.id !in collapsed
+        val state = when (group.checked(m.selected)) {
+            true -> ToggleableState.On
+            false -> ToggleableState.Off
+            null -> ToggleableState.Indeterminate
+        }
         Row(Modifier.padding(start = (depth * 20).dp), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(f.id in m.selected, { m.selected = if (it) m.selected + f.id else m.selected - f.id })
-            Text("${f.name} (${counts[f.id] ?: 0})", Modifier.weight(1f))
-            if (ids.size > 1) {
-                val all = m.selected.containsAll(ids)
-                TextButton({ m.selected = if (all) m.selected - ids else m.selected + ids }) {
-                    Text(if (all) "Clear group" else "Select group")
+            TriStateCheckbox(state, onClick = { m.selected = group.toggle(m.selected) },
+                modifier = Modifier.semantics { contentDescription = f.name })
+            Text("${f.name} (${group.total})", Modifier.weight(1f))
+            if (group.hasChildren) {
+                IconButton(onClick = { collapsed = if (expanded) collapsed + f.id else collapsed - f.id },
+                    modifier = Modifier.semantics {
+                        contentDescription = if (expanded) "Collapse ${f.name}" else "Expand ${f.name}"
+                    }) {
+                    Text(if (expanded) "▾" else "▸", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary)
                 }
+            }
+        }
+        if (expanded && group.hasChildren && f.id in counts) {
+            Row(Modifier.padding(start = ((depth + 1) * 20).dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(f.id in m.selected, { m.selected = if (it) m.selected + f.id else m.selected - f.id })
+                Text("Direct cards (${counts[f.id]})")
             }
         }
     }
@@ -321,7 +339,7 @@ private fun androidx.compose.animation.core.Transition<EnterExitState>.animateFl
 private fun MatchBoard(m:CardsModel,p:Practice) {
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Tap a phrase, then its translation.", style = MaterialTheme.typography.bodyMedium)
+            Text("Tap a phrase, then its translation. Only perfect rounds extend your streak.", style = MaterialTheme.typography.bodyMedium)
             MatchTiles(m, p)
         }
     }

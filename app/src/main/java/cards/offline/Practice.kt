@@ -74,9 +74,15 @@ data class Practice(val cards: List<Item>, val kind: Kind, val index: Int = 0,
 
     fun gradedRound(): Practice {
         require(!checked && links.size == roundSize)
-        return links.entries.fold(this) { state, (left, right) ->
-            state.scored(matches(left, right))
-        }.copy(checked = true, missedCards = missedCards + missedPairs())
+        val mistakes = missedPairs()
+        val next = if (mistakes.isEmpty()) streak + 1 else 0
+        return copy(
+            checked = true,
+            streak = next,
+            best = maxOf(best, next),
+            correct = correct + roundSize - mistakes.size,
+            missedCards = missedCards + mistakes
+        )
     }
     fun recordRecallAnswer(option: Int): Practice {
         val accepted = recallOptions[index][option] == cards[index].translation
