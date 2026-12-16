@@ -55,7 +55,7 @@ data class Settings(
 @Dao
 interface Store {
     @Insert
-    suspend fun record(result: TestResult)
+    suspend fun record(result: TestResult): Long
     @Query("SELECT * FROM TestResult WHERE workspaceId=:id ORDER BY id DESC")
     suspend fun results(id: Long): List<TestResult>
     @Query("DELETE FROM TestResult WHERE workspaceId=:id")

@@ -2,6 +2,8 @@
 
 package cards.offline
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.media.AudioManager
 import android.media.ToneGenerator
 import androidx.compose.animation.*
@@ -43,6 +45,11 @@ private const val CARD_ANIMATION_MS = 600
 
 @Composable
 fun SetupPractice(m:CardsModel) {
+    if (m.preparing) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text("Preparing session…")
+        return
+    }
     val counts = remember(m.cards) { m.cards.groupingBy(Card::folderId).eachCount() }
     val size = m.selected.sumOf { counts[it] ?: 0 }
     Picker("Session order",Order.entries,m.practiceOrder,{if(it==Order.Shuffle)"Shuffle before session" else it.name}){m.practiceOrder=it}
@@ -58,13 +65,24 @@ fun SetupPractice(m:CardsModel) {
             { if (it) "Folder + siblings" else "Current folder" }) { m.siblings = it }
         Text(if (m.siblings) "Wrong answers can also come from folders with the same parent, even if unchecked. Only selected cards are tested."
             else "Wrong answers come only from the question’s folder.", style = MaterialTheme.typography.bodySmall)
-        val reason = remember(m.cards, m.selected, m.folders, m.siblings) {
-            val selected = m.cards.filter { it.folderId in m.selected }.map(Card::item)
-            m.pool().unavailableReason(selected, m.folders.associate { it.id to m.tree.label(it.id) })
+        val cards = m.cards
+        val tree = m.tree
+        val siblings = m.siblings
+        val selection = m.selected
+        val pool = key(cards, tree, siblings) {
+            produceState<RecallChoicePool?>(null) {
+                value = withContext(Dispatchers.Default) {
+                    val parents = if (siblings) tree.ordered.associate { it.id to it.parentId } else null
+                    RecallChoicePool(cards.map(Card::item), parents)
+                }
+            }.value
         }
+        val names = remember(tree) { tree.ordered.associate { it.id to tree.label(it.id) } }
+        val reason = remember(pool, selection) { pool?.unavailableReason(selection, names) }
+        if (pool == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         var showTip by remember { mutableStateOf(false) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Action("Recall check", enabled = reason == null && !m.busy) { m.start(Kind.Recall) }
+            Action("Recall check", enabled = pool != null && reason == null && !m.busy) { m.start(Kind.Recall, pool) }
             if (reason != null) OutlinedIconButton(
                 onClick = { showTip = true },
                 modifier = Modifier.semantics { contentDescription = "Recall check requirements" }

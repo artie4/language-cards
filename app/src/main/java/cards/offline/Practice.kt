@@ -14,21 +14,34 @@ private fun choiceKey(text: String) = text.trim().replace(whitespace, " ").lower
 
 internal class RecallChoicePool(workspace: List<Item>, private val parents: Map<Long, Long?>? = null) {
     private fun group(id: Long) = if (parents == null) id else parents.getValue(id)
+    private val lengths = workspace.map(Item::translation).distinct().associateWith {
+        wordPattern.findAll(it).count()
+    }
     private val choicesByFolder = workspace.groupBy { group(it.folderId) }.mapValues { (_, items) ->
         items.map(Item::translation).filter(String::isNotBlank).associateBy(::choiceKey)
     }
+    private val buckets = choicesByFolder.mapValues { (_, choices) ->
+        choices.entries.groupBy { lengths.getValue(it.value) }
+    }
+    private val maxLengths = buckets.mapValues { it.value.keys.maxOrNull() ?: 0 }
     private val answersByOriginal = workspace.groupBy { choiceKey(it.original) }.mapValues { (_, cards) ->
         cards.map { choiceKey(it.translation) }.filter(String::isNotEmpty).toSet()
     }
     private fun exclusions(card: Item) = answersByOriginal[choiceKey(card.original)].orEmpty() + choiceKey(card.translation)
 
-    fun unavailableReason(selected: List<Item>, folderNames: Map<Long, String>): String? {
-        if (selected.isEmpty()) return "Select a folder with at least four distinct translations."
-        val blocked = selected.firstOrNull { card ->
-            val choices = choicesByFolder.getValue(group(card.folderId))
+    // Sessions select whole folders. Validate once while building the background index.
+    private val foldersWithCards = workspace.mapTo(mutableSetOf(), Item::folderId)
+    private val blockedFolders = workspace.groupBy(Item::folderId).filterValues { cards ->
+        val choices = choicesByFolder.getValue(group(cards.first().folderId))
+        choices.size < 4 || cards.any { card ->
             choices.size - exclusions(card).count { it in choices } < 3
-        } ?: return null
-        val name = folderNames[blocked.folderId] ?: "Selected folder"
+        }
+    }.keys
+
+    fun unavailableReason(selected: Set<Long>, folderNames: Map<Long, String>): String? {
+        if (selected.none { it in foldersWithCards }) return "Select a folder with at least four distinct translations."
+        val blocked = selected.firstOrNull { it in blockedFolders } ?: return null
+        val name = folderNames[blocked] ?: "Selected folder"
         val scope = if (parents == null) "this folder" else "this folder and its siblings"
         return "$name needs at least four distinct translations. Each card needs three wrong answers from $scope."
     }
@@ -40,12 +53,30 @@ internal class RecallChoicePool(workspace: List<Item>, private val parents: Map<
 
     private fun options(card: Item, correctPosition: Int): List<String> {
         val excluded = exclusions(card)
-        val length = wordPattern.findAll(card.translation).count()
-        val distractors = choicesByFolder.getValue(group(card.folderId))
-            .filterKeys { it !in excluded }.values.shuffled()
-            .sortedBy { kotlin.math.abs(wordPattern.findAll(it).count() - length) }
-            .take(3)
-        return distractors.toMutableList().apply { add(correctPosition, card.translation) }
+        val length = lengths.getValue(card.translation)
+        val byLength = buckets.getValue(group(card.folderId))
+        val answers = ArrayList<String>(4)
+        // Sample equally distant lengths together, without shuffling the whole pool.
+        for (distance in 0..maxOf(length, maxLengths.getValue(group(card.folderId)) - length)) {
+            val shorter = byLength[length - distance].orEmpty()
+            val longer = if (distance == 0) emptyList() else byLength[length + distance].orEmpty()
+            var remaining = shorter.size + longer.size
+            if (remaining == 0) continue
+            // Sparse Fisher-Yates swaps only the positions we actually draw.
+            val swaps = mutableMapOf<Int, Int>()
+            while (remaining > 0 && answers.size < 3) {
+                val pick = kotlin.random.Random.nextInt(remaining)
+                val index = swaps[pick] ?: pick
+                remaining--
+                swaps[pick] = swaps[remaining] ?: remaining
+                val candidate = if (index < shorter.size) shorter[index] else longer[index - shorter.size]
+                if (candidate.key !in excluded) answers.add(candidate.value)
+            }
+            if (answers.size == 3) break
+        }
+        check(answers.size == 3) { "Not enough distinct translations for Recall." }
+        answers.add(correctPosition, card.translation)
+        return answers
     }
 }
 

@@ -16,7 +16,7 @@ class PracticeTest {
     fun mixedSessionUsesOnlyLocalChoicesAndBalancesPositions() {
         val pool = RecallChoicePool(verbs + nouns + folder(3))
         val cards = verbs.zip(nouns).flatMap { listOf(it.first, it.second) }
-        assertNull(pool.unavailableReason(cards, names))
+        assertNull(pool.unavailableReason(names.keys, names))
         val positions = cards.zip(pool.questions(cards)).map { (card, answers) ->
             assertEquals(4, answers.size)
             assertEquals(folder(card.folderId).map(Item::translation).toSet(), answers.toSet())
@@ -32,8 +32,8 @@ class PracticeTest {
         for (group in listOf(first, first + verbs.last().copy(translation = " 1-1 "),
             first + verbs.last().copy(original = "WORD1"))) {
             val pool = RecallChoicePool(group + nouns)
-            assertTrue(pool.unavailableReason(group + nouns, names).orEmpty().contains("Verbs"))
-            assertNull(pool.unavailableReason(nouns, names))
+            assertTrue(pool.unavailableReason(names.keys, names).orEmpty().contains("Verbs"))
+            assertNull(pool.unavailableReason(setOf(2L), names))
         }
     }
 
@@ -98,7 +98,7 @@ class PracticeTest {
     @Test fun siblingPoolIncludesOnlyFoldersWithSameParent() {
         val selected = verbs.take(1)
         val pool = RecallChoicePool(selected + nouns + folder(3), mapOf(1L to 8L, 2L to 8L, 3L to 9L))
-        assertNull(pool.unavailableReason(selected, names))
+        assertNull(pool.unavailableReason(setOf(1L), names))
         // The first noun has the same original and must also be excluded.
         assertEquals(setOf("1-1", "2-2", "2-3", "2-4"), pool.questions(selected).single().toSet())
     }
@@ -202,5 +202,35 @@ class PracticeTest {
         assertEquals(listOf(1L, 2L, 5L, 6L), shown(1))
         assertEquals(tree.ordered.map { it.id }, shown(1, 2))
         assertEquals(shown(), shown(2))
+    }
+
+    @Test
+    fun preparesTwoHundredRecallQuestionsWithinBudget() {
+        val cards = folder(1, 200).mapIndexed { index, card ->
+            card.copy(translation = "word$index " + "extra ".repeat(index % 4))
+        }
+        val started = System.nanoTime()
+        val pool = RecallChoicePool(cards)
+        assertNull(pool.unavailableReason(setOf(1L), names))
+        val questions = pool.questions(cards)
+        val elapsed = (System.nanoTime() - started) / 1_000_000
+        println("200-card Recall preparation: $elapsed ms")
+        assertTrue(elapsed < 2000, "Preparation took $elapsed ms")
+        assertEquals(200, questions.size)
+        cards.zip(questions).forEach { (card, options) ->
+            assertEquals(4, options.toSet().size)
+            assertTrue(card.translation in options)
+            assertTrue(options.all { it.count { c -> c == ' ' } == card.translation.count { c -> c == ' ' } })
+        }
+    }
+
+    @Test
+    fun nearestLengthsFillSparseBucketsWithoutDuplicateOrAmbiguousAnswers() {
+        val cards = listOf("two words", "one", "three short words", "other pair",
+            "OTHER PAIR", "also valid", "four very short words").mapIndexed { i, text ->
+            verbs.first().copy(id = i.toLong(), original = if (i == 5) "word0" else "word$i", translation = text)
+        }
+        val answers = RecallChoicePool(cards).questions(cards.take(1)).single()
+        assertEquals(setOf("two words", "one", "three short words", "other pair"), answers.map { it.lowercase() }.toSet())
     }
 }

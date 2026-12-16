@@ -42,8 +42,8 @@ class CardsModel(app: Application): AndroidViewModel(app) {
     internal var tree by mutableStateOf(FolderTree(emptyList()))
         private set
 
-    internal fun pool() = RecallChoicePool(cards.map(Card::item),
-        if (siblings) folders.associate { it.id to it.parentId } else null)
+    var preparing by mutableStateOf(false)
+        private set
 
     var session by mutableStateOf<Practice?>(null)
 
@@ -62,14 +62,14 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         refresh(true)
         ready=true
     }
-    private suspend fun refresh(reset: Boolean=false, completed: Boolean=false) {
+    private suspend fun refresh(reset: Boolean=false) {
         val nextSpaces=dao.spaces()
         val active=dao.settings()?.workspace
         val nextWorkspace=nextSpaces.find { it.id==active } ?: nextSpaces.firstOrNull()
         val id=nextWorkspace?.id ?: 0
         val nextFolders=dao.folders(id)
         val nextCards=dao.cards(id)
-        val nextResults = if (reset || completed) dao.results(id) else results
+        val nextResults = if (reset) dao.results(id) else results
         spaces=nextSpaces
         workspace=nextWorkspace
         tree = FolderTree(nextFolders)
@@ -167,51 +167,68 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         refresh(true)
         backupStatus = "Workspaces processed: ${result.workspaces}. Cards added: ${result.added}. Cards updated: ${result.updated}."
     }
-    fun start(kind:Kind) {
-        if(busy) return
-        val items=ordered(cards.filter { it.folderId in selected }.map(Card::item),practiceOrder)
-        if(items.size < if(kind==Kind.Match) 3 else 1) { error="Select folders with enough cards ("+(if(kind==Kind.Match) 3 else 1)+" minimum)."; return }
-        val practice = if (kind == Kind.Recall) {
-            val pool = pool()
-            pool.unavailableReason(items, folders.associate { it.id to tree.label(it.id) })?.let { error = it; return }
-            Practice(items, kind, recallOptions = pool.questions(items))
-        } else Practice(items, kind)
-        session = if (kind == Kind.Match) practice.startRound() else practice
+    internal fun start(kind: Kind, pool: RecallChoicePool? = null) = run {
+        val source = cards
+        val selection = selected
+        val order = practiceOrder
+        preparing = true
+        try {
+            session = withContext(Dispatchers.Default) {
+                val items = ordered(source.filter { it.folderId in selection }.map(Card::item), order)
+                val minimum = if (kind == Kind.Match) 3 else 1
+                require(items.size >= minimum) { "Select folders with at least $minimum cards." }
+                when (kind) {
+                    Kind.Recall -> Practice(items, kind, recallOptions = requireNotNull(pool).questions(items))
+                    Kind.Match -> Practice(items, kind).startRound()
+                    Kind.Review -> Practice(items, kind)
+                }
+            }
+        } finally {
+            preparing = false
+        }
     }
+
     fun moveReview(expected: Practice, forward: Boolean) {
         if (busy || session !== expected || expected.kind != Kind.Review || expected.remaining == 0) return
         session = expected.moveReview(forward)
     }
-    private suspend fun saveResult(p: Practice) {
-        dao.record(TestResult(workspaceId = requireNotNull(workspace).id, mode = p.kind.name,
-            correct = p.correct, total = p.cards.size, best = p.best, finished = System.currentTimeMillis()))
+    private suspend fun applyScores(p: Practice, hits: List<Long>, misses: List<Long>, finished: Boolean) {
+        val result = if (finished) TestResult(workspaceId = requireNotNull(workspace).id,
+            mode = p.kind.name, correct = p.correct, total = p.cards.size, best = p.best,
+            finished = System.currentTimeMillis()) else null
+        val saved = db.withTransaction {
+            if (hits.isNotEmpty()) dao.adjustScores(hits, 1)
+            if (misses.isNotEmpty()) dao.adjustScores(misses, -1)
+            result?.let { it.copy(id = dao.record(it)) }
+        }
+        if (saved != null) results = listOf(saved) + results
+        cards = cards.map { card ->
+            when (card.id) {
+                in hits -> card.copy(score = (card.score + 1).coerceAtMost(30))
+                in misses -> card.copy(score = (card.score - 1).coerceAtLeast(0))
+                else -> card
+            }
+        }
     }
 
     fun answerRecall(expected: Practice, option: Int) = run {
         if (session !== expected || expected.kind != Kind.Recall || expected.remaining == 0 ||
             option !in expected.recallOptions[expected.index].indices) return@run
         val answered = expected.recordRecallAnswer(option)
-        db.withTransaction {
-            dao.adjustScores(listOf(expected.cards[expected.index].id), if (answered.recallFeedback == true) 1 else -1)
-            if (expected.remaining == 1) saveResult(answered)
-        }
+        val id = listOf(expected.cards[expected.index].id)
+        val hit = answered.recallFeedback == true
+        applyScores(answered, if (hit) id else emptyList(), if (hit) emptyList() else id, expected.remaining == 1)
         session = answered
         delay(520)
         session = answered.copy(index = answered.index + 1, recallSelection = null, recallFeedback = null)
-        refresh(completed = expected.remaining == 1)
     }
     fun check(expected:Practice)=run {
         if(session!==expected || expected.checked || expected.links.size!=expected.roundSize) return@run
         val ids=expected.correctIds()
         val mistakes = expected.missedPairs()
         val graded = expected.gradedRound()
-        db.withTransaction {
-            if(ids.isNotEmpty()) dao.adjustScores(ids, 1)
-            if(mistakes.isNotEmpty()) dao.adjustScores(mistakes.map(Item::id), -1)
-            if (expected.remaining == expected.roundSize) saveResult(graded)
-        }
+        applyScores(graded, ids, mistakes.map(Item::id), expected.remaining == expected.roundSize)
         session = graded
-        refresh(completed = expected.remaining == expected.roundSize)
     }
     override fun onCleared() { db.close() }
 }
