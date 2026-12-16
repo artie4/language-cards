@@ -274,11 +274,18 @@ private fun Input(label:String,v:String,modifier: Modifier = Modifier,set:(Strin
     OutlinedTextField(v,set,modifier.fillMaxWidth(),label={Text(label)},singleLine=true)
 }
 @Composable
+private fun CollectionCard(item: Item, edit: () -> Unit) {
+    Face(item, item.original, item.translation, item.transcription, onEdit = edit)
+}
+
+@Composable
 private fun ColumnScope.CollectionScreen(m: CardsModel) {
     val workspace = m.workspace
     val activeFolder = m.folders.find { it.id == m.folder }
     val cards = m.cards
-    val rows = remember(cards, activeFolder?.id) { cards.filter { it.folderId == activeFolder?.id } }
+    var expanded by remember(workspace?.id) { mutableStateOf(emptySet<Long>()) }
+    val visible = remember(m.tree, expanded) { m.tree.visibleExpanded(expanded) }
+    val direct = remember(cards) { cards.groupBy(Card::folderId) }
     val counts = remember(cards) { cards.groupingBy(Card::folderId).eachCount() }
     val folderNames = remember(m.folders) { m.folders.associate { it.id to m.tree.label(it.id) } }
     var searching by rememberSaveable(workspace?.id) { mutableStateOf(false) }
@@ -288,13 +295,18 @@ private fun ColumnScope.CollectionScreen(m: CardsModel) {
 
     val term = query.trim()
     val canSearch = term.codePoints().filter { Character.isLetter(it) }.limit(3).count() == 3L
-    val results = remember(cards, rows, workspace, searching, term, canSearch, m.collectionOrder) {
+    val results = remember(cards, workspace, searching, term, canSearch, m.collectionOrder) {
         val source = if (searching && workspace != null) {
             if (canSearch) cards.filter { card ->
                 matchesWordStart(card.original, term) || matchesWordStart(card.translation, term)
             } else emptyList()
-        } else rows
+        } else emptyList()
         ordered(source.map(Card::item), m.collectionOrder)
+    }
+    val sorted = remember(direct, expanded, visible, m.collectionOrder) {
+        visible.filter { it.id in expanded }.associate { folder ->
+            folder.id to ordered(direct[folder.id].orEmpty().map(Card::item), m.collectionOrder)
+        }
     }
     val cardsById = remember(cards) { cards.associateBy(Card::id) }
 
@@ -303,25 +315,20 @@ private fun ColumnScope.CollectionScreen(m: CardsModel) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 workspace?.let { WorkspaceHeading(m, it) }
                 key(workspace?.id) {
-                    CollectionSetup(m, if (searching) null else activeFolder)
+                    CollectionSetup(m)
                 }
                 if (activeFolder != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
                             if (searching) Text("Search workspace", style = MaterialTheme.typography.titleMedium)
-                            else Picker(null, m.folders, activeFolder, { "${m.tree.label(it.id)} · ${counts[it.id] ?: 0}" }) {
-                                if (!m.busy) m.folder = it.id
-                            }
+                            else Picker("Card order", Order.entries.filter { it != Order.Shuffle },
+                                m.collectionOrder, { it.name }) { m.collectionOrder = it }
                         }
                         if (searching) {
                             OutlinedButton(onClick = { searching = false; query = "" }) { Text("Close search") }
                         } else {
+                            if (expanded.isNotEmpty()) TextButton({ expanded = emptySet() }) { Text("Collapse all") }
                             SearchButton { searching = true }
-                            FilledIconButton(
-                                onClick = { adding = true },
-                                enabled = !m.busy,
-                                modifier = Modifier.semantics { contentDescription = "Add card" }
-                            ) { Text("+", fontSize = 25.sp) }
                         }
                     }
                     if (searching) {
@@ -332,23 +339,58 @@ private fun ColumnScope.CollectionScreen(m: CardsModel) {
                             !canSearch -> Text("Enter at least 3 letters to search across all folders.")
                             results.isEmpty() -> Text("No matching cards.")
                         }
-                    } else if (rows.isEmpty()) {
-                        Text("This folder is empty.")
-                    } else {
-                        Picker("Card order", Order.entries.filter { it != Order.Shuffle }, m.collectionOrder, { it.name }) {
-                            m.collectionOrder = it
-                        }
                     }
                 }
             }
         }
-        items(results, key = { it.id }) { item ->
-            Column {
-                if (searching) Text(cardsById[item.id]?.folderId?.let(folderNames::get).orEmpty(),
-                    style = MaterialTheme.typography.labelMedium)
-                Face(item, item.original, item.translation, item.transcription, onEdit = {
-                    if (!m.busy) editingId = item.id
-                })
+        if (searching) {
+            items(results, key = { it.id }) { item ->
+                Column {
+                    Text(folderNames[item.folderId].orEmpty(), style = MaterialTheme.typography.labelMedium)
+                    CollectionCard(item) { if (!m.busy) editingId = item.id }
+                }
+            }
+        } else if (workspace != null) {
+            for (folder in visible) {
+                val id = folder.id
+                val open = id in expanded
+                val indent = ((m.tree.paths.getValue(id).size - 1) * 16).dp
+                item(key = "folder-$id") {
+                    val total = remember(m.tree, counts) { m.tree.group(id, counts).total }
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = indent)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (open) Color(0xffeee9fa) else Color.White)
+                            .clickable(onClickLabel = if (open) "Collapse folder" else "Expand folder") {
+                                expanded = if (open) expanded - id else expanded + id
+                            }.heightIn(min = 56.dp).padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_folder), null, tint = violet)
+                        Text(folder.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        Text(total.toString(), style = MaterialTheme.typography.labelLarge, color = violet)
+                        Text(if (open) "▾" else "▸", color = violet, fontSize = 20.sp)
+                    }
+                }
+                if (open) {
+                    item(key = "actions-$id") {
+                        Row(Modifier.padding(start = indent + 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(enabled = !m.busy, onClick = { m.folder = id; adding = true }) {
+                                Text("+ Add card")
+                            }
+                            CollectionActions(m, workspace, folder)
+                        }
+                    }
+                    val rows = direct[id].orEmpty()
+                    if (rows.isNotEmpty()) {
+                        items(sorted[id].orEmpty(), key = { it.id }) { item ->
+                            Box(Modifier.padding(start = indent + 12.dp)) {
+                                CollectionCard(item) { if (!m.busy) editingId = item.id }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -364,7 +406,8 @@ private fun ColumnScope.CollectionScreen(m: CardsModel) {
                     Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (editing == null) rows.lastOrNull()?.let {
+                    if (editing == null) Text(m.tree.label(m.folder))
+                    if (editing == null) direct[m.folder]?.lastOrNull()?.let {
                         Text("Last added: ${it.original} · ${it.translation}")
                     }
                     CardForm(m, editing, close)
@@ -396,13 +439,13 @@ private fun SearchButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun CollectionSetup(m: CardsModel, folder: Folder?) {
+private fun CollectionSetup(m: CardsModel) {
     var newSpace by remember { mutableStateOf(false) }
     var newFolder by remember { mutableStateOf(false) }
     m.workspace?.let { active ->
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { newSpace = !newSpace }) { Text("New workspace") }
-            CollectionActions(m, active, folder)
+            CollectionActions(m, active, null)
         }
     }
     if(m.workspace==null || newSpace) {

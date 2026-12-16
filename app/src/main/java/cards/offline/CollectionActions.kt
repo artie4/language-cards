@@ -21,10 +21,10 @@ internal fun CollectionActions(model: CardsModel, workspace: Workspace, folder: 
     var pending by remember(workspace, folder) { mutableStateOf<Operation?>(null) }
     val danger = MaterialTheme.colorScheme.error
     Box {
-        OutlinedButton(enabled = !model.busy, onClick = { expanded = true }) { Text("Manage") }
+        OutlinedButton(enabled = !model.busy, onClick = { expanded = true }) { Text(if (folder == null) "Manage" else "Manage folder") }
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             Operation.entries.forEach { op ->
-                if (!op.forFolder || folder != null) {
+                if (op.forFolder == (folder != null)) {
                     DropdownMenuItem(
                         text = { Text(op.title, color = if (op.deleting) danger else LocalContentColor.current) },
                         onClick = { expanded = false; pending = op }

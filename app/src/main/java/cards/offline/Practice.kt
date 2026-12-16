@@ -72,6 +72,11 @@ data class Practice(val cards: List<Item>, val kind: Kind, val index: Int = 0,
         return copy(streak = next, best = maxOf(best, next), correct = correct + if (hit) 1 else 0)
     }
 
+    fun moveReview(forward: Boolean): Practice {
+        if (kind != Kind.Review || remaining == 0 || (!forward && index == 0)) return this
+        return copy(index = index + if (forward) 1 else -1, revealed = false)
+    }
+
     fun gradedRound(): Practice {
         require(!checked && links.size == roundSize)
         val mistakes = missedPairs()

@@ -170,4 +170,37 @@ class PracticeTest {
         assertEquals(setOf(1L, 5L, 6L), base.toggle(all))
         assertEquals(setOf(6L), root.toggle(all))
     }
+
+    @Test
+    fun reviewMovesBothWaysAndResetsTheFaceOnlyWhenMoving() {
+        val first = Practice(verbs.take(2), Kind.Review, revealed = true)
+        assertSame(first, first.moveReview(false))
+        val last = first.moveReview(true)
+        assertEquals(1, last.index)
+        assertFalse(last.revealed)
+        assertEquals(first.copy(revealed = false), last.copy(revealed = true).moveReview(false))
+        val done = last.moveReview(true)
+        assertEquals(0, done.remaining)
+        assertSame(done, done.moveReview(true))
+    }
+
+    @Test
+    fun collapseAllHidesEveryNestedLevelWithoutChangingCounts() {
+        val parents = tree.ordered.mapNotNull { it.parentId }.toSet()
+        assertEquals(listOf(1L, 6L), tree.visible(parents).map { it.id })
+        assertEquals(listOf(1L, 2L, 5L, 6L), tree.visible(parents - 1L).map { it.id })
+        val cards = verbs + folder(3) + folder(6)
+        val rows = cards.filter { it.folderId in tree.branch(1) }
+        assertEquals(8, rows.size)
+        assertEquals(rows.size, tree.group(1, cards.groupingBy(Item::folderId).eachCount()).total)
+    }
+
+    @Test
+    fun collectionStartsAtRootsAndHidesEntireCollapsedBranches() {
+        fun shown(vararg ids: Long) = tree.visibleExpanded(ids.toSet()).map { it.id }
+        assertEquals(listOf(1L, 6L), shown())
+        assertEquals(listOf(1L, 2L, 5L, 6L), shown(1))
+        assertEquals(tree.ordered.map { it.id }, shown(1, 2))
+        assertEquals(shown(), shown(2))
+    }
 }

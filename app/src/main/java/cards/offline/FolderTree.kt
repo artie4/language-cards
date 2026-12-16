@@ -26,6 +26,9 @@ internal class FolderTree(folders: List<Folder>) {
         for (child in children[id].orEmpty()) addAll(branch(child.id))
     }
 
+    fun visibleExpanded(expanded: Set<Long>): List<Folder> =
+        visible(ordered.mapTo(mutableSetOf()) { it.id } - expanded)
+
     fun visible(collapsed: Set<Long>): List<Folder> = buildList {
         fun appendChildren(parent: Long?) {
             for (folder in children[parent].orEmpty()) {

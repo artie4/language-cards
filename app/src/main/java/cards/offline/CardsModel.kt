@@ -178,9 +178,9 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         } else Practice(items, kind)
         session = if (kind == Kind.Match) practice.startRound() else practice
     }
-    fun advanceReview(expected: Practice) {
+    fun moveReview(expected: Practice, forward: Boolean) {
         if (busy || session !== expected || expected.kind != Kind.Review || expected.remaining == 0) return
-        session = expected.copy(index = expected.index + 1, revealed = false)
+        session = expected.moveReview(forward)
     }
     private suspend fun saveResult(p: Practice) {
         dao.record(TestResult(workspaceId = requireNotNull(workspace).id, mode = p.kind.name,

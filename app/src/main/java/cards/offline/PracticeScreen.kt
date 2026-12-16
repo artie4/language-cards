@@ -8,6 +8,11 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -38,45 +43,8 @@ private const val CARD_ANIMATION_MS = 600
 
 @Composable
 fun SetupPractice(m:CardsModel) {
-    Text("Practice folders",style=MaterialTheme.typography.titleLarge)
     val counts = remember(m.cards) { m.cards.groupingBy(Card::folderId).eachCount() }
     val size = m.selected.sumOf { counts[it] ?: 0 }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton({ m.selected = m.folders.map { it.id }.toSet() }, enabled = m.selected.size < m.folders.size) { Text("Select all") }
-        TextButton({ m.selected = emptySet() }, enabled = m.selected.isNotEmpty()) { Text("Deselect all") }
-        Text("$size cards", style = MaterialTheme.typography.labelLarge)
-    }
-    var collapsed by remember(m.workspace?.id) { mutableStateOf(emptySet<Long>()) }
-    val visible = remember(m.tree, collapsed) { m.tree.visible(collapsed) }
-    for (f in visible) key(f.id) {
-        val depth = m.tree.paths.getValue(f.id).size - 1
-        val group = remember(m.tree, counts) { m.tree.group(f.id, counts) }
-        val expanded = f.id !in collapsed
-        val state = when (group.checked(m.selected)) {
-            true -> ToggleableState.On
-            false -> ToggleableState.Off
-            null -> ToggleableState.Indeterminate
-        }
-        Row(Modifier.padding(start = (depth * 20).dp), verticalAlignment = Alignment.CenterVertically) {
-            TriStateCheckbox(state, onClick = { m.selected = group.toggle(m.selected) },
-                modifier = Modifier.semantics { contentDescription = f.name })
-            Text("${f.name} (${group.total})", Modifier.weight(1f))
-            if (group.hasChildren) {
-                IconButton(onClick = { collapsed = if (expanded) collapsed + f.id else collapsed - f.id },
-                    modifier = Modifier.semantics {
-                        contentDescription = if (expanded) "Collapse ${f.name}" else "Expand ${f.name}"
-                    }) {
-                    Text(if (expanded) "▾" else "▸", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary)
-                }
-            }
-        }
-        if (expanded && group.hasChildren && f.id in counts) {
-            Row(Modifier.padding(start = ((depth + 1) * 20).dp), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(f.id in m.selected, { m.selected = if (it) m.selected + f.id else m.selected - f.id })
-                Text("Direct cards (${counts[f.id]})")
-            }
-        }
-    }
     Picker("Session order",Order.entries,m.practiceOrder,{if(it==Order.Shuffle)"Shuffle before session" else it.name}){m.practiceOrder=it}
     if(m.page==Page.Review) {
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(m.reverse,{m.reverse=it});Text("Translation first")}
@@ -109,6 +77,53 @@ fun SetupPractice(m:CardsModel) {
             confirmButton = { OutlinedButton(onClick = { showTip = false }) { Text("Close") } }
         )
         Action("Match pairs", size >= 3 && !m.busy){m.start(Kind.Match)}
+    }
+    Text("Practice folders",style=MaterialTheme.typography.titleLarge)
+    var collapsed by remember(m.workspace?.id) { mutableStateOf(emptySet<Long>()) }
+    val parents = remember(m.folders) { m.folders.mapNotNull { it.parentId }.toSet() }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("$size cards selected", style = MaterialTheme.typography.labelLarge)
+        if (parents.isNotEmpty()) {
+            val allClosed = collapsed.containsAll(parents)
+            TextButton(onClick = { collapsed = if (allClosed) emptySet() else parents }) {
+                Text(if (allClosed) "Expand all" else "Collapse all")
+            }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton({ m.selected = m.folders.map { it.id }.toSet() }, enabled = m.selected.size < m.folders.size) { Text("Select all") }
+        TextButton({ m.selected = emptySet() }, enabled = m.selected.isNotEmpty()) { Text("Deselect all") }
+    }
+    val visible = remember(m.tree, collapsed) { m.tree.visible(collapsed) }
+    for (f in visible) key(f.id) {
+        val depth = m.tree.paths.getValue(f.id).size - 1
+        val group = remember(m.tree, counts) { m.tree.group(f.id, counts) }
+        val expanded = f.id !in collapsed
+        val state = when (group.checked(m.selected)) {
+            true -> ToggleableState.On
+            false -> ToggleableState.Off
+            null -> ToggleableState.Indeterminate
+        }
+        Row(Modifier.padding(start = (depth * 20).dp), verticalAlignment = Alignment.CenterVertically) {
+            TriStateCheckbox(state, onClick = { m.selected = group.toggle(m.selected) },
+                modifier = Modifier.semantics { contentDescription = f.name })
+            Text("${f.name} (${group.total})", Modifier.weight(1f))
+            if (group.hasChildren) {
+                IconButton(onClick = { collapsed = if (expanded) collapsed + f.id else collapsed - f.id },
+                    modifier = Modifier.semantics {
+                        contentDescription = if (expanded) "Collapse ${f.name}" else "Expand ${f.name}"
+                    }) {
+                    Text(if (expanded) "▾" else "▸", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+        if (expanded && group.hasChildren && f.id in counts) {
+            Row(Modifier.padding(start = ((depth + 1) * 20).dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(f.id in m.selected, { m.selected = if (it) m.selected + f.id else m.selected - f.id })
+                Text("Direct cards (${counts[f.id]})")
+            }
+        }
     }
 }
 @Composable
@@ -146,11 +161,13 @@ fun PracticeScreen(m:CardsModel,p:Practice, exitSession: () -> Unit) {
         RecallPrompt(p.recallFeedback)
     }
     AnimatedContent(p.index,transitionSpec={
-        slideInHorizontally(tween(CARD_ANIMATION_MS)) { it/2 } togetherWith
-            slideOutHorizontally(tween(CARD_ANIMATION_MS)) { -it/2 }
+        val direction = if (targetState > initialState) 1 else -1
+        slideInHorizontally(tween(CARD_ANIMATION_MS)) { direction * it / 2 } togetherWith
+            slideOutHorizontally(tween(CARD_ANIMATION_MS)) { -direction * it / 2 }
     },label="Next card") { index ->
         val c=p.cards[index]
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val gestures = if (!recall && index == p.index && !m.busy) reviewGestures(m, p) else Modifier
+        Column(gestures, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AnimatedContent(p.revealed,transitionSpec={
                 val half = CARD_ANIMATION_MS / 2
                 fadeIn(tween(half, half)) togetherWith fadeOut(tween(half))
@@ -175,10 +192,39 @@ fun PracticeScreen(m:CardsModel,p:Practice, exitSession: () -> Unit) {
         }
     }
     if (!recall) {
-        if (!p.revealed) OutlinedButton(onClick = { m.session = p.copy(revealed = true) }, enabled = !m.busy) { Text("Reveal") }
-        Action("Next", !m.busy) { m.advanceReview(p) }
+        val left = if (p.remaining == 1) "finish" else "go forward"
+        val right = if (p.index > 0) " or right to go back" else ""
+        Text("Tap to flip. Swipe left to $left$right.", style = MaterialTheme.typography.bodyMedium)
     }
 }
+
+private fun reviewGestures(m: CardsModel, p: Practice): Modifier = Modifier
+    .pointerInput(p) {
+        val threshold = 48.dp.toPx()
+        var distance = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { distance = 0f },
+            onDragEnd = {
+                if (kotlin.math.abs(distance) >= threshold) m.moveReview(p, forward = distance < 0)
+            },
+            onHorizontalDrag = { _, delta -> distance += delta }
+        )
+    }
+    .clickable(onClickLabel = "Flip card") {
+        if (!m.busy && m.session === p) m.session = p.copy(revealed = !p.revealed)
+    }
+    .semantics {
+        customActions = buildList {
+            add(CustomAccessibilityAction(if (p.remaining == 1) "Finish review" else "Next card") {
+                m.moveReview(p, true)
+                true
+            })
+            if (p.index > 0) add(CustomAccessibilityAction("Previous card") {
+                m.moveReview(p, false)
+                true
+            })
+        }
+    }
 
 @Composable
 private fun PracticeSummary(session: Practice, enabled: Boolean, done: () -> Unit) {
