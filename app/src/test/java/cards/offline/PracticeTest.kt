@@ -233,4 +233,23 @@ class PracticeTest {
         val answers = RecallChoicePool(cards).questions(cards.take(1)).single()
         assertEquals(setOf("two words", "one", "three short words", "other pair"), answers.map { it.lowercase() }.toSet())
     }
+
+    @Test
+    fun sampleUsesWholeSelectionWithoutReplacementAndRespectsLimits() {
+        val cards = folder(1, 30) + folder(2, 30)
+        for (limit in listOf(20, 37, 50)) {
+            val sample = sessionItems(cards, Order.Shuffle, limit)
+            assertEquals(limit, sample.distinctBy { it.id }.size)
+            assertTrue(cards.containsAll(sample))
+            if (limit > 30) assertEquals(setOf(1L, 2L), sample.map { it.folderId }.toSet())
+        }
+        assertEquals(verbs, sessionItems(verbs, Order.Added, 20))
+        assertEquals(60, sessionItems(cards, Order.Shuffle, null).size)
+    }
+
+    @Test
+    fun sampleKeepsFullDistractorPool() {
+        val pool = RecallChoicePool(verbs)
+        assertEquals(verbs.map { it.translation }.toSet(), pool.questions(verbs.take(1)).single().toSet())
+    }
 }
