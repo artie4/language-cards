@@ -14,7 +14,8 @@ internal data class BackupCard(
     val transcription: String?,
     val score: Int,
     val date: String?,
-    val created: Long?
+    val created: Long?,
+    val archived: Boolean = false
 ) {
     fun mergeInto(existing: Card): Card = existing.copy(
         translation = translation,
@@ -27,7 +28,11 @@ internal data class BackupWorkspace(val source: String, val target: String, val 
 internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val activeWorkspace: Int?) {
     fun encode(): String = JSONObject().apply {
         put("format", FORMAT)
-        put("version", if (workspaces.any { w -> w.folders.any { it.parents.isNotEmpty() } }) 2 else 1)
+        put("version", when {
+            workspaces.any { w -> w.folders.any { f -> f.cards.any { it.archived } } } -> 3
+            workspaces.any { w -> w.folders.any { it.parents.isNotEmpty() } } -> 2
+            else -> 1
+        })
         put("activeWorkspace", activeWorkspace ?: JSONObject.NULL)
         put("workspaces", JSONArray(workspaces.map { workspace ->
             JSONObject().apply {
@@ -43,6 +48,7 @@ internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val 
                                 put("translation", card.translation)
                                 put("transcription", card.transcription ?: JSONObject.NULL)
                                 put("score", card.score)
+                                if (card.archived) put("archived", true)
                                 put("date", card.date ?: JSONObject.NULL)
                                 put("created", card.created ?: JSONObject.NULL)
                             }
@@ -61,7 +67,7 @@ internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val 
             val root = input.nextValue() as? JSONObject ?: error("Choose a Language Cards JSON backup.")
             require(input.nextClean() == '\u0000') { "Unexpected data after the backup." }
             require(root.text("format") == FORMAT) { "Choose a Language Cards JSON backup." }
-            require(root.integer("version") in 1L..2L) { "Unsupported backup version." }
+            require(root.integer("version") in 1L..3L) { "Unsupported backup version." }
             val workspaces = root.objects("workspaces") { workspace ->
                 BackupWorkspace(workspace.nonBlankText("source"), workspace.nonBlankText("target"), workspace.objects("folders") { folder ->
                     BackupFolder(folder.nonBlankText("name"), folder.objects("cards") { card ->
@@ -77,7 +83,8 @@ internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val 
                             transcription = card.optionalText("transcription"),
                             score = score.toInt(),
                             date = date,
-                            created = created
+                            created = created,
+                            archived = card.has("archived") && card.getBoolean("archived")
                         )
                     }, if (!folder.has("parents")) emptyList() else {
                         val path = folder.getJSONArray("parents")
@@ -125,7 +132,7 @@ internal suspend fun CardsDb.readBackup(): CollectionBackup = withTransaction {
         val tree = FolderTree(dao.folders(workspace.id))
         BackupWorkspace(workspace.source, workspace.target, tree.ordered.map { folder ->
             BackupFolder(folder.name, cards[folder.id].orEmpty().map { card ->
-                BackupCard(card.original, card.translation, card.transcription, card.score, card.date, card.created)
+                BackupCard(card.original, card.translation, card.transcription, card.score, card.date, card.created, card.archived)
             }, tree.paths.getValue(folder.id).dropLast(1))
         })
     }, active)
@@ -176,7 +183,7 @@ internal suspend fun CardsDb.importBackup(backup: CollectionBackup): ImportResul
                 if (current == null) {
                     dao.add(Card(
                         folderId = folderId, original = incoming.original, translation = incoming.translation,
-                        transcription = incoming.transcription.orEmpty(), score = incoming.score,
+                        transcription = incoming.transcription.orEmpty(), score = incoming.score, archived = incoming.archived,
                         date = incoming.date ?: today,
                         created = incoming.created?.takeIf { it > 0L }
                             ?: incoming.date?.let { parseBackupDate(it).time } ?: now.time,

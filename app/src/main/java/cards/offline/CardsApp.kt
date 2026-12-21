@@ -71,7 +71,7 @@ fun CardsApp(m:CardsModel,retry:()->Unit) {
             }
             key(m.page,m.workspace?.id,m.session!=null) {
                 val scroll = rememberScrollState()
-                val content = if (m.page == Page.Cards) Modifier else Modifier.verticalScroll(scroll)
+                val content = if (m.page == Page.Cards || m.page == Page.Archive) Modifier else Modifier.verticalScroll(scroll)
                 Column(content.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     if(!m.ready) {
                         if(m.busy) CircularProgressIndicator() else Action("Retry loading collection",click=retry)
@@ -80,6 +80,7 @@ fun CardsApp(m:CardsModel,retry:()->Unit) {
                         if (m.page != Page.Cards) m.workspace?.let { WorkspaceHeading(m, it) }
                         when(m.page) {
                             Page.Cards -> CollectionScreen(m)
+                            Page.Archive -> ArchiveScreen(m)
                             Page.Backup -> BackupScreen(m)
                             Page.Scoreboard -> Scoreboard(m)
                             else -> SetupPractice(m)
@@ -160,7 +161,7 @@ private fun AppMenu(model: CardsModel) {
                 HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             }
             val sections = listOf(
-                "Collection" to listOf(Page.Cards),
+                "Collection" to listOf(Page.Cards, Page.Archive),
                 "Practice" to listOf(Page.Review, Page.Test, Page.Scoreboard)
             )
             for ((label, pages) in sections) {
@@ -260,7 +261,7 @@ private fun BackupScreen(model: CardsModel) {
         it?.let(model::importBackup)
     }
     Text("Backup", style = MaterialTheme.typography.headlineMedium)
-    Text("Export all workspaces, folders, cards, and card scores to a JSON file. Scoreboard history stays on this device.")
+    Text("Export all workspaces, folders, active and archived cards, and card scores to a JSON file. Scoreboard history stays on this device.")
     Action("Export backup", !model.busy) { export.launch("language-cards-backup.json") }
     Text("Import merges matching language pairs, folder paths, and original card text, ignoring case. Changing a translation resets that card’s score.")
     Action("Import backup", !model.busy) {
@@ -491,10 +492,16 @@ private fun CardForm(m: CardsModel, c: Card?, close: () -> Unit) {
         }
     }
     if(c!=null) {
-        OutlinedButton(onClick={confirm=true}){Text("Delete card")}
-        if(confirm) AlertDialog(onDismissRequest={confirm=false},text={Text("Delete “${c.original}”?")},confirmButton={
-            OutlinedButton(onClick={confirm=false;m.delete(c)}){Text("Delete")}
-        },dismissButton={OutlinedButton(onClick={confirm=false}){Text("Cancel")}})
+        OutlinedButton(onClick = { confirm = true }, enabled = !m.busy) { Text("Archive card") }
+        if (confirm) AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Archive card?") },
+            text = { Text("You can restore “${c.original}” from Archive. Unsaved edits will be discarded.") },
+            confirmButton = {
+                TextButton(onClick = { confirm = false; m.setArchived(c, true) }) { Text("Archive") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
+        )
     }
 }
 @Composable
@@ -586,5 +593,47 @@ fun Face(item: Item, front: String, answer: String?, transcription: String,
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ColumnScope.ArchiveScreen(m: CardsModel) {
+    var pending by remember { mutableStateOf<Card?>(null) }
+    Text("Archive (${m.archived.size})", style = MaterialTheme.typography.headlineSmall)
+    if (m.archived.isEmpty()) {
+        Text("No archived cards in this workspace. Open a card for editing to archive it.")
+        return
+    }
+    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(m.archived, key = { it.id }) { card ->
+            ElevatedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(m.tree.label(card.folderId), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary)
+                    Text(card.original, style = MaterialTheme.typography.titleLarge)
+                    if (card.transcription.isNotBlank()) Text(card.transcription)
+                    Text(card.translation, style = MaterialTheme.typography.bodyLarge)
+                    Row {
+                        TextButton(enabled = !m.busy, onClick = { m.setArchived(card, false) }) { Text("Restore") }
+                        TextButton(enabled = !m.busy, onClick = { pending = card }) {
+                            Text("Delete forever", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pending?.let { card ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text("Delete permanently?") },
+            text = { Text("“${card.original}” and its score will be lost. This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = { pending = null; m.deletePermanently(card) }, enabled = !m.busy) {
+                    Text("Delete forever", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } }
+        )
     }
 }

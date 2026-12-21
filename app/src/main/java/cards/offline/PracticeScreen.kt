@@ -2,6 +2,7 @@
 
 package cards.offline
 
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import android.media.AudioManager
@@ -45,17 +46,31 @@ private const val CARD_ANIMATION_MS = 600
 
 @Composable
 fun SetupPractice(m:CardsModel) {
+    var selected by remember(m.workspace?.id, m.page) { mutableStateOf(emptySet<Long>()) }
+    var randomSubset by remember { mutableStateOf(false) }
+    var amount by remember { mutableIntStateOf(20) }
+    val limit = amount.takeIf { randomSubset }
     if (m.preparing) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
         Text("Preparing session…")
         return
     }
     val counts = remember(m.cards) { m.cards.groupingBy(Card::folderId).eachCount() }
-    val size = m.selected.sumOf { counts[it] ?: 0 }
+    val size = selected.sumOf { counts[it] ?: 0 }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Random subset", Modifier.weight(1f))
+        Switch(checked = randomSubset, onCheckedChange = { randomSubset = it })
+    }
+    if (randomSubset) {
+        Text("Up to $amount cards", style = MaterialTheme.typography.titleMedium)
+        Slider(value = amount.toFloat(), onValueChange = { amount = it.roundToInt() },
+            valueRange = 20f..50f, steps = 29,
+            modifier = Modifier.semantics { contentDescription = "Maximum cards per session" })
+    }
     Picker("Session order",Order.entries,m.practiceOrder,{if(it==Order.Shuffle)"Shuffle before session" else it.name}){m.practiceOrder=it}
     if(m.page==Page.Review) {
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Checkbox(m.reverse,{m.reverse=it});Text("Translation first")}
-        Action("Start review", size > 0 && !m.busy){m.start(Kind.Review)}
+        Action("Start review", size > 0 && !m.busy){m.start(Kind.Review, selected, limit)}
     } else {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Checkbox(m.recallSound, { m.recallSound = it })
@@ -68,7 +83,7 @@ fun SetupPractice(m:CardsModel) {
         val cards = m.cards
         val tree = m.tree
         val siblings = m.siblings
-        val selection = m.selected
+        val selection = selected
         val pool = key(cards, tree, siblings) {
             produceState<RecallChoicePool?>(null) {
                 value = withContext(Dispatchers.Default) {
@@ -82,7 +97,7 @@ fun SetupPractice(m:CardsModel) {
         if (pool == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         var showTip by remember { mutableStateOf(false) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Action("Recall check", enabled = pool != null && reason == null && !m.busy) { m.start(Kind.Recall, pool) }
+            Action("Recall check", enabled = pool != null && reason == null && !m.busy) { m.start(Kind.Recall, selected, limit, pool) }
             if (reason != null) OutlinedIconButton(
                 onClick = { showTip = true },
                 modifier = Modifier.semantics { contentDescription = "Recall check requirements" }
@@ -94,14 +109,14 @@ fun SetupPractice(m:CardsModel) {
             text = { Text(reason) },
             confirmButton = { OutlinedButton(onClick = { showTip = false }) { Text("Close") } }
         )
-        Action("Match pairs", size >= 3 && !m.busy){m.start(Kind.Match)}
+        Action("Match pairs", size >= 3 && !m.busy){m.start(Kind.Match, selected, limit)}
     }
     Text("Practice folders",style=MaterialTheme.typography.titleLarge)
-    var collapsed by remember(m.workspace?.id) { mutableStateOf(emptySet<Long>()) }
     val parents = remember(m.folders) { m.folders.mapNotNull { it.parentId }.toSet() }
+    var collapsed by remember(parents) { mutableStateOf(parents) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically) {
-        Text("$size cards selected", style = MaterialTheme.typography.labelLarge)
+        Text(if (limit == null) "$size cards selected" else "${minOf(size, limit)} of $size cards", style = MaterialTheme.typography.labelLarge)
         if (parents.isNotEmpty()) {
             val allClosed = collapsed.containsAll(parents)
             TextButton(onClick = { collapsed = if (allClosed) emptySet() else parents }) {
@@ -110,35 +125,40 @@ fun SetupPractice(m:CardsModel) {
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton({ m.selected = m.folders.map { it.id }.toSet() }, enabled = m.selected.size < m.folders.size) { Text("Select all") }
-        TextButton({ m.selected = emptySet() }, enabled = m.selected.isNotEmpty()) { Text("Deselect all") }
+        TextButton({ selected = m.folders.map { it.id }.toSet() }, enabled = selected.size < m.folders.size) { Text("Select all") }
+        TextButton({ selected = emptySet() }, enabled = selected.isNotEmpty()) { Text("Deselect all") }
     }
     val visible = remember(m.tree, collapsed) { m.tree.visible(collapsed) }
     for (f in visible) key(f.id) {
         val depth = m.tree.paths.getValue(f.id).size - 1
         val group = remember(m.tree, counts) { m.tree.group(f.id, counts) }
         val expanded = f.id !in collapsed
-        val state = when (group.checked(m.selected)) {
+        val state = when (group.checked(selected)) {
             true -> ToggleableState.On
             false -> ToggleableState.Off
             null -> ToggleableState.Indeterminate
         }
-        Row(Modifier.padding(start = (depth * 20).dp), verticalAlignment = Alignment.CenterVertically) {
-            TriStateCheckbox(state, onClick = { m.selected = group.toggle(m.selected) },
+        Row(Modifier.fillMaxWidth().padding(start = (depth * 16).dp)
+            .clickable(onClickLabel = when {
+                !group.hasChildren -> "Toggle folder selection"
+                expanded -> "Collapse folder"
+                else -> "Expand folder"
+            }) {
+                if (group.hasChildren) collapsed = if (expanded) collapsed + f.id else collapsed - f.id
+                else selected = group.toggle(selected)
+            }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            TriStateCheckbox(state, onClick = { selected = group.toggle(selected) },
                 modifier = Modifier.semantics { contentDescription = f.name })
-            Text("${f.name} (${group.total})", Modifier.weight(1f))
-            if (group.hasChildren) {
-                IconButton(onClick = { collapsed = if (expanded) collapsed + f.id else collapsed - f.id },
-                    modifier = Modifier.semantics {
-                        contentDescription = if (expanded) "Collapse ${f.name}" else "Expand ${f.name}"
-                    }) {
-                    Text(if (expanded) "▾" else "▸", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary)
-                }
-            }
+            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_folder), null,
+                tint = MaterialTheme.colorScheme.primary)
+            Text(f.name, Modifier.weight(1f).padding(horizontal = 8.dp))
+            Text(group.total.toString(), style = MaterialTheme.typography.labelLarge)
+            if (group.hasChildren) Text(if (expanded) "▾" else "▸", Modifier.padding(horizontal = 8.dp),
+                fontSize = 20.sp, color = MaterialTheme.colorScheme.primary)
         }
         if (expanded && group.hasChildren && f.id in counts) {
             Row(Modifier.padding(start = ((depth + 1) * 20).dp), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(f.id in m.selected, { m.selected = if (it) m.selected + f.id else m.selected - f.id })
+                Checkbox(f.id in selected, { selected = if (it) selected + f.id else selected - f.id })
                 Text("Direct cards (${counts[f.id]})")
             }
         }

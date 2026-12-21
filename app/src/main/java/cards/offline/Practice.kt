@@ -80,6 +80,13 @@ internal class RecallChoicePool(workspace: List<Item>, private val parents: Map<
     }
 }
 
+internal fun sessionItems(cards: List<Item>, order: Order, limit: Int?): List<Item> {
+    if (limit == null) return ordered(cards, order)
+    require(limit in 20..50)
+    val sample = cards.shuffled().take(limit)
+    return if (order == Order.Shuffle) sample else ordered(sample, order)
+}
+
 fun ordered(cards: List<Item>, order: Order): List<Item> {
     val collator = Collator.getInstance()
     return when (order) {

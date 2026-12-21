@@ -16,10 +16,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Page { Cards, Review, Test, Scoreboard, Backup }
+enum class Page { Cards, Review, Test, Scoreboard, Archive, Backup }
 class CardsModel(app: Application): AndroidViewModel(app) {
     private val db=Room.databaseBuilder(app,CardsDb::class.java,"cards.sqlite")
-        .addMigrations(scoreScaleMigration, folderMigration)
+        .addMigrations(scoreScaleMigration, folderMigration, archiveMigration)
         .build()
     private val dao=db.store()
     var ready by mutableStateOf(false)
@@ -32,7 +32,8 @@ class CardsModel(app: Application): AndroidViewModel(app) {
     var folders by mutableStateOf(emptyList<Folder>())
     var cards by mutableStateOf(emptyList<Card>())
     var folder by mutableLongStateOf(0)
-    var selected by mutableStateOf(emptySet<Long>())
+    var archived by mutableStateOf(emptyList<Card>())
+        private set
     var collectionOrder by mutableStateOf(Order.Added)
     var practiceOrder by mutableStateOf(Order.Shuffle)
     var reverse by mutableStateOf(false)
@@ -75,8 +76,9 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         tree = FolderTree(nextFolders)
         folders = tree.ordered
         results = nextResults
-        cards=nextCards
-        if(reset) { folder=folders.firstOrNull()?.id ?: 0; selected=folders.map { it.id }.toSet() }
+        archived = nextCards.filter { it.archived }
+        cards = nextCards.filterNot { it.archived }
+        if(reset) { folder=folders.firstOrNull()?.id ?: 0 }
     }
     fun newSpace(a:String,b:String)=run {
         db.withTransaction { dao.select(Settings(workspace=dao.add(Workspace(source=a.trim(),target=b.trim())))) }
@@ -97,7 +99,7 @@ class CardsModel(app: Application): AndroidViewModel(app) {
     fun newFolder(name:String, parent: Long?)=run {
         validateFolder(name, parent)
         folder=dao.add(Folder(workspaceId=requireNotNull(workspace).id,name=name.trim(),parentId=parent))
-        selected=selected+folder; refresh()
+        refresh()
     }
     fun saveCard(old:Card?, dest:Long, a:String,b:String,t:String, done:()->Unit)=run {
         val (x,y,z)=listOf(a,b,t).map(String::trim)
@@ -115,7 +117,17 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         }
         folder=dest; refresh(); done()
     }
-    fun delete(c:Card)=run { dao.delete(c); refresh() }
+    fun setArchived(card: Card, value: Boolean) = run {
+        require(card in (if (value) cards else archived))
+        dao.edit(card.copy(archived = value))
+        refresh()
+    }
+
+    fun deletePermanently(card: Card) = run {
+        require(card in archived)
+        dao.delete(card)
+        refresh()
+    }
     fun renameFolder(target: Folder, name: String) = run {
         require(name.isNotBlank() && target in folders)
         validateFolder(name, target.parentId, target.id)
@@ -132,7 +144,6 @@ class CardsModel(app: Application): AndroidViewModel(app) {
     fun deleteFolder(target: Folder) = run {
         require(target in folders)
         db.removeFolder(target)
-        selected = selected - tree.branch(target.id)
         session = null
         refresh()
         if (folders.none { it.id == folder }) folder = folders.firstOrNull()?.id ?: 0
@@ -167,14 +178,13 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         refresh(true)
         backupStatus = "Workspaces processed: ${result.workspaces}. Cards added: ${result.added}. Cards updated: ${result.updated}."
     }
-    internal fun start(kind: Kind, pool: RecallChoicePool? = null) = run {
+    internal fun start(kind: Kind, selection: Set<Long>, limit: Int?, pool: RecallChoicePool? = null) = run {
         val source = cards
-        val selection = selected
         val order = practiceOrder
         preparing = true
         try {
             session = withContext(Dispatchers.Default) {
-                val items = ordered(source.filter { it.folderId in selection }.map(Card::item), order)
+                val items = sessionItems(source.filter { it.folderId in selection }.map(Card::item), order, limit)
                 val minimum = if (kind == Kind.Match) 3 else 1
                 require(items.size >= minimum) { "Select folders with at least $minimum cards." }
                 when (kind) {

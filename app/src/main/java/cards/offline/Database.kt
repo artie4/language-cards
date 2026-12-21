@@ -42,7 +42,9 @@ data class Card(
     val score: Int=0,
     val date: String?=null,
     val created: Long=0,
-    val position: Long=0
+    val position: Long=0,
+    @ColumnInfo(defaultValue = "0")
+    val archived: Boolean = false
 ) {
     fun item() = Item(id,original,translation,transcription,score,date,created,folderId)
 }
@@ -99,8 +101,14 @@ interface Store {
     @Query("UPDATE Card SET score=MAX(0,MIN(30,score+:delta)) WHERE id IN (:ids)")
     suspend fun adjustScores(ids: List<Long>, delta: Int)
 }
-@Database(entities=[Workspace::class,Folder::class,Card::class,Settings::class,TestResult::class],version=3,exportSchema=false)
+@Database(entities=[Workspace::class,Folder::class,Card::class,Settings::class,TestResult::class],version=4,exportSchema=false)
 abstract class CardsDb: RoomDatabase() { abstract fun store(): Store }
+
+val archiveMigration = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Card ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+    }
+}
 
 val folderMigration = object : Migration(2, 3) {
     override fun migrate(db: SupportSQLiteDatabase) {

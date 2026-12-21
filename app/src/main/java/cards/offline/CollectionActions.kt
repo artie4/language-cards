@@ -55,6 +55,8 @@ internal fun CollectionActions(model: CardsModel, workspace: Workspace, folder: 
                 if (op.deleting) {
                     val ids = target?.let { model.tree.branch(it.id) }
                     val count = model.cards.count { ids == null || it.folderId in ids }
+                    val archived = model.archived.count { ids == null || it.folderId in ids }
+                    if (archived > 0) Text("Archived cards also permanently deleted: $archived", color = danger)
                     Text("Folders to delete (including subfolders): ${ids?.size ?: model.folders.size}")
                     if (target == null) Text("Scoreboard history will also be deleted.")
                     Text("Cards to delete: $count")

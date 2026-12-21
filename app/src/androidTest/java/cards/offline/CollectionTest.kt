@@ -141,4 +141,20 @@ class CollectionTest {
         assertTrue(dao.results(first).isEmpty())
         assertEquals("Match", dao.results(second).single().mode)
     }
+
+    @Test
+    fun archiveSurvivesExportAndRestoresInPlace() = runBlocking {
+        db.importBackup(backup(card))
+        val dao = db.store()
+        val workspace = dao.spaces().single().id
+        val original = dao.cards(workspace).single()
+        dao.edit(original.copy(archived = true))
+        val saved = CollectionBackup.decode(db.readBackup().encode())
+        dao.delete(original)
+        db.importBackup(saved)
+        val restored = dao.cards(workspace).single()
+        assertTrue(restored.archived)
+        dao.edit(restored.copy(archived = false))
+        assertEquals(original.copy(id = restored.id), dao.cards(workspace).single())
+    }
 }
