@@ -32,7 +32,17 @@ jobs:
           java-version: '21'
           cache: gradle
       - name: Run JVM tests
-        run: ./gradlew --no-daemon --build-cache :app:testDebugUnitTest
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/gradle-tests.log"
+          if ! ./gradlew --no-daemon --build-cache :app:testDebugUnitTest 2>&1 | tee "$log"; then
+            grep -Fq -e "could not resolve plugin artifact 'com.google.devtools.ksp:" \
+              -e "Could not resolve com.google.devtools.ksp:" \
+              -e "Could not find com.google.devtools.ksp:" "$log" || exit 1
+            echo "::warning::Retrying KSP resolution through Google's Maven Central mirror"
+            echo "ORG_GRADLE_PROJECT_kspMirror=true" >> "$GITHUB_ENV"
+            ./gradlew --no-daemon --build-cache -PkspMirror=true :app:testDebugUnitTest
+          fi
       - name: Build device test APK
         if: github.event_name == 'workflow_dispatch'
         run: ./gradlew --no-daemon --build-cache :app:assembleDebugAndroidTest
