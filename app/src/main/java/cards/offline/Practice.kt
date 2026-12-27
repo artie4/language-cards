@@ -4,7 +4,8 @@ import java.text.Collator
 import java.util.Locale
 
 data class Item(val id: Long, val original: String, val translation: String,
-    val transcription: String, val score: Int, val date: String?, val created: Long, val folderId: Long)
+    val transcription: String, val score: Int, val date: String?, val created: Long, val folderId: Long,
+    val correctSeries: Int = 0, val incorrectSeries: Int = 0)
 enum class Order { Added, Original, Translation, Score, Shuffle }
 enum class Kind { Review, Recall, Match }
 
@@ -12,12 +13,23 @@ private val wordPattern = Regex("""[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['’‘ʻʼ
 private val whitespace = Regex("""\s+""")
 private fun choiceKey(text: String) = text.trim().replace(whitespace, " ").lowercase(Locale.ROOT)
 
-internal class RecallChoicePool(workspace: List<Item>, private val parents: Map<Long, Long?>? = null) {
-    private fun group(id: Long) = if (parents == null) id else parents.getValue(id)
-    private val lengths = workspace.map(Item::translation).distinct().associateWith {
+internal class RecallChoicePool(
+    workspace: List<Item>,
+    private val parents: Map<Long, Long?>? = null,
+    private val recapChoices: List<String>? = null
+) {
+    private fun group(id: Long): Long? = when {
+        recapChoices != null -> null
+        parents == null -> id
+        else -> parents.getValue(id)
+    }
+
+    private val lengths = (recapChoices ?: workspace.map(Item::translation)).distinct().associateWith {
         wordPattern.findAll(it).count()
     }
-    private val choicesByFolder = workspace.groupBy { group(it.folderId) }.mapValues { (_, items) ->
+    private val choicesByFolder = if (recapChoices != null) {
+        mapOf<Long?, Map<String, String>>(null to recapChoices.filter(String::isNotBlank).associateBy(::choiceKey))
+    } else workspace.groupBy { group(it.folderId) }.mapValues { (_, items) ->
         items.map(Item::translation).filter(String::isNotBlank).associateBy(::choiceKey)
     }
     private val buckets = choicesByFolder.mapValues { (_, choices) ->
@@ -29,14 +41,17 @@ internal class RecallChoicePool(workspace: List<Item>, private val parents: Map<
     }
     private fun exclusions(card: Item) = answersByOriginal[choiceKey(card.original)].orEmpty() + choiceKey(card.translation)
 
-    // Sessions select whole folders. Validate once while building the background index.
+    private fun hasChoices(card: Item): Boolean {
+        val choices = choicesByFolder.getValue(group(card.folderId))
+        return choices.size - exclusions(card).count { it in choices } >= 3
+    }
+
     private val foldersWithCards = workspace.mapTo(mutableSetOf(), Item::folderId)
-    private val blockedFolders = workspace.groupBy(Item::folderId).filterValues { cards ->
-        val choices = choicesByFolder.getValue(group(cards.first().folderId))
-        choices.size < 4 || cards.any { card ->
-            choices.size - exclusions(card).count { it in choices } < 3
-        }
-    }.keys
+    private val blocked = workspace.filterNot(::hasChoices)
+    private val blockedIds = blocked.mapTo(mutableSetOf(), Item::id)
+    private val blockedFolders = blocked.mapTo(mutableSetOf(), Item::folderId)
+
+    fun canAsk(card: Item) = card.id !in blockedIds
 
     fun unavailableReason(selected: Set<Long>, folderNames: Map<Long, String>): String? {
         if (selected.none { it in foldersWithCards }) return "Select a folder with at least four distinct translations."
@@ -104,10 +119,18 @@ data class Practice(val cards: List<Item>, val kind: Kind, val index: Int = 0,
     val recallOptions: List<List<String>> = emptyList(),
     val recallSelection: Int? = null, val recallFeedback: Boolean? = null,
     val missedCards: List<Item> = emptyList(),
-    val streak: Int = 0, val best: Int = 0) {
+    val streak: Int = 0, val best: Int = 0,
+    val exam: Boolean = false, val recapChoices: List<String>? = null) {
+    val retry get() = recapChoices != null
+
     private fun scored(hit: Boolean): Practice {
         val next = if (hit) streak + 1 else 0
         return copy(streak = next, best = maxOf(best, next), correct = correct + if (hit) 1 else 0)
+    }
+
+    fun examMatch(): Practice {
+        require(exam && kind == Kind.Recall && remaining == 0)
+        return Practice(cards.shuffled(), Kind.Match, exam = true, missedCards = missedCards, recallOptions = recallOptions).startRound()
     }
 
     fun moveReview(forward: Boolean): Practice {
@@ -119,16 +142,19 @@ data class Practice(val cards: List<Item>, val kind: Kind, val index: Int = 0,
         require(!checked && links.size == roundSize)
         val mistakes = missedPairs()
         val next = if (mistakes.isEmpty()) streak + 1 else 0
+        val missed = if (exam) (missedCards + mistakes).distinctBy(Item::id) else missedCards + mistakes
         return copy(
             checked = true,
             streak = next,
             best = maxOf(best, next),
-            correct = correct + roundSize - mistakes.size,
-            missedCards = missedCards + mistakes
+            correct = if (exam) correct + cards.subList(index, index + roundSize).count { it !in missed }
+                else correct + roundSize - mistakes.size,
+            missedCards = missed
         )
     }
     fun recordRecallAnswer(option: Int): Practice {
-        val accepted = recallOptions[index][option] == cards[index].translation
+        val options = recallOptions[index]
+        val accepted = if (retry && options.isEmpty()) option == 1 else options[option] == cards[index].translation
         return scored(accepted).copy(recallSelection = option, recallFeedback = accepted,
             missedCards = if (accepted) missedCards else missedCards + cards[index])
     }

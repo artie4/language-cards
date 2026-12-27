@@ -44,9 +44,13 @@ data class Card(
     val created: Long=0,
     val position: Long=0,
     @ColumnInfo(defaultValue = "0")
-    val archived: Boolean = false
+    val archived: Boolean = false,
+    @ColumnInfo(defaultValue = "0")
+    val correctSeries: Int = 0,
+    @ColumnInfo(defaultValue = "0")
+    val incorrectSeries: Int = 0
 ) {
-    fun item() = Item(id,original,translation,transcription,score,date,created,folderId)
+    fun item() = Item(id,original,translation,transcription,score,date,created,folderId,correctSeries,incorrectSeries)
 }
 @Entity
 data class Settings(
@@ -68,6 +72,8 @@ interface Store {
     suspend fun add(f: Folder): Long
     @Insert
     suspend fun add(c: Card): Long
+    @Update
+    suspend fun updateProgress(cards: List<Card>)
     @Update
     suspend fun edit(c: Card)
     @Delete
@@ -101,8 +107,15 @@ interface Store {
     @Query("UPDATE Card SET score=MAX(0,MIN(30,score+:delta)) WHERE id IN (:ids)")
     suspend fun adjustScores(ids: List<Long>, delta: Int)
 }
-@Database(entities=[Workspace::class,Folder::class,Card::class,Settings::class,TestResult::class],version=4,exportSchema=false)
+@Database(entities=[Workspace::class,Folder::class,Card::class,Settings::class,TestResult::class],version=5,exportSchema=false)
 abstract class CardsDb: RoomDatabase() { abstract fun store(): Store }
+
+val seriesMigration = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Card ADD COLUMN correctSeries INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE Card ADD COLUMN incorrectSeries INTEGER NOT NULL DEFAULT 0")
+    }
+}
 
 val archiveMigration = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {

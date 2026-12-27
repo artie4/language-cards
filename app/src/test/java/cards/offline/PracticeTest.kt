@@ -252,4 +252,113 @@ class PracticeTest {
         val pool = RecallChoicePool(verbs)
         assertEquals(verbs.map { it.translation }.toSet(), pool.questions(verbs.take(1)).single().toSet())
     }
+
+    private fun progress(score: Int = 0) = Card(id = 1, folderId = 1, original = "one",
+        translation = "uno", score = score)
+
+    @Test
+    fun cardSeriesResetIndependentlyOfScoreBounds() {
+        val twice = progress().graded(false).graded(false)
+        assertEquals(0, twice.score)
+        assertFalse(TestScope.Mistakes.includes(progress().graded(false)))
+        assertTrue(TestScope.Mistakes.includes(twice))
+        val ready = twice.graded(true).graded(true).graded(true)
+        assertEquals(0, ready.incorrectSeries)
+        assertEquals(3, ready.correctSeries)
+        assertTrue(TestScope.Exam.includes(ready))
+        assertFalse(TestScope.Exam.includes(ready.copy(archived = true)))
+        assertEquals(0, ready.graded(false).correctSeries)
+        assertFalse(TestScope.Exam.includes(ready.copy(score = 30)))
+    }
+
+    @Test
+    fun examPromotesExactlyOneRankAndRequiresANewStreak() {
+        for ((score, target) in listOf(3 to 10, 9 to 10, 10 to 20, 19 to 20, 20 to 30, 29 to 30)) {
+            val card = progress(score).copy(correctSeries = 3)
+            val passed = card.graded(true, exam = true)
+            assertEquals(target, passed.score)
+            assertFalse(TestScope.Exam.includes(passed))
+            assertEquals(score - 1, card.graded(false, exam = true).score)
+        }
+    }
+
+    @Test
+    fun examRequiresBothAnswersAndCountsEachMistakeOnce() {
+        val recall = Practice(verbs, Kind.Recall, index = verbs.size, exam = true,
+            missedCards = listOf(verbs.first()))
+        val match = recall.examMatch()
+        val first = match.cards.indexOf(verbs.first())
+        val second = match.cards.indexOf(verbs[1])
+        val links = match.cards.indices.associateWith { when (it) {
+            first -> second
+            second -> first
+            else -> it
+        } }
+        val graded = match.copy(links = links).gradedRound()
+        assertEquals(2, graded.correct)
+        assertEquals(2, graded.missedCards.size)
+        assertEquals(3, match.copy(links = match.cards.indices.associateWith { it }).gradedRound().correct)
+    }
+
+    @Test
+    fun retryIncludesOnlyActiveMissesFromThisSession() {
+        val missed = progress().graded(false)
+        val other = missed.copy(id = 2)
+        val test = Practice(listOf(missed.item()), Kind.Match, missedCards = listOf(missed.item()))
+        assertEquals(listOf(missed.item()), test.retryCards(listOf(missed, other)))
+        assertTrue(test.retryCards(listOf(missed.graded(true))).isEmpty())
+        assertTrue(test.retryCards(listOf(missed.copy(archived = true))).isEmpty())
+    }
+
+    @Test
+    fun recapUsesMainMatchChoicesAndShrinksOnlyTheQuestions() {
+        val active = (1L..6L).map { id ->
+            progress().copy(id = id, folderId = id, original = "word$id", translation = "answer$id",
+                incorrectSeries = if (id <= 3) 1 else 0)
+        }
+        val main = active.take(4).map(Card::item)
+        val recap = Practice(main, Kind.Match, missedCards = main.take(3)).recap(active)
+        assertEquals(Kind.Recall, recap.kind)
+        assertEquals(3, recap.remaining)
+        assertEquals(setOf(1L, 2L, 3L), recap.cards.map(Item::id).toSet())
+        val again = recap.copy(missedCards = listOf(recap.cards.first())).recap(active)
+        assertEquals(1, again.remaining)
+        for (options in recap.recallOptions + again.recallOptions) {
+            assertEquals(main.map(Item::translation).toSet(), options.toSet())
+        }
+    }
+
+    @Test
+    fun singleMissCanReuseDisplayedDistractorsOutsideTheQuestionSample() {
+        val card = progress().graded(false)
+        val one = listOf(card.item())
+        val shown = listOf("uno", "dos", "tres", "cuatro")
+        val recap = Practice(one, Kind.Recall, recallOptions = listOf(shown), missedCards = one)
+            .recap(listOf(card))
+        assertEquals(1, recap.remaining)
+        assertEquals(shown.toSet(), recap.recallOptions.single().toSet())
+    }
+
+    @Test
+    fun recapCanUseUnselectedFoldersWithoutAddingQuestionsOrArchivedChoices() {
+        val active = (1L..5L).map { id ->
+            progress().copy(id = id, folderId = id, original = "word$id", translation = "answer$id",
+                incorrectSeries = if (id == 1L) 1 else 0, archived = id == 5L)
+        }
+        val main = active.take(3).map(Card::item)
+        val recap = Practice(main, Kind.Match, missedCards = main.take(1)).recap(active)
+        assertEquals(main.take(1), recap.cards)
+        assertEquals(active.take(4).map(Card::translation).toSet(), recap.recallOptions.single().toSet())
+    }
+
+    @Test
+    fun examAppearsAtTwentyEligibleCardsOnly() {
+        val ready = (1L..21L).map { progress().copy(id = it, correctSeries = 3) }
+        val excluded = listOf(progress().copy(id = 22, correctSeries = 2),
+            progress(30).copy(id = 23, correctSeries = 4),
+            progress().copy(id = 24, correctSeries = 3, archived = true))
+        assertFalse(TestScope.Exam in availableScopes(ready.take(19) + excluded))
+        assertTrue(TestScope.Exam in availableScopes(ready.take(20)))
+        assertTrue(TestScope.Exam in availableScopes(ready))
+    }
 }

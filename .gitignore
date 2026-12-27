@@ -1,4 +1,5 @@
 # Private specifications, vocabulary imports, and backups
+/REVIEW-SPEC.md
 /docs/
 /imports/
 *.json

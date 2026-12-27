@@ -157,4 +157,20 @@ class CollectionTest {
         dao.edit(restored.copy(archived = false))
         assertEquals(original.copy(id = restored.id), dao.cards(workspace).single())
     }
+
+    @Test
+    fun cardSeriesSurviveStorageAndBackup() = runBlocking {
+        db.importBackup(backup(card, card.copy(original = "Write", translation = "Escribir")))
+        val dao = db.store()
+        val id = dao.spaces().single().id
+        val rows = dao.cards(id)
+        dao.updateProgress(listOf(rows.first().graded(true), rows.last().graded(false)))
+        val data = CollectionBackup.decode(db.readBackup().encode())
+        val saved = data.workspaces.single().folders.single().cards
+        assertEquals(1, saved.first().correctSeries)
+        assertEquals(1, saved.last().incorrectSeries)
+        dao.clearWorkspaceCards(id)
+        db.importBackup(data)
+        assertEquals(data, db.readBackup())
+    }
 }

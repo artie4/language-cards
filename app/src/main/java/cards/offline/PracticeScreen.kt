@@ -55,7 +55,18 @@ fun SetupPractice(m:CardsModel) {
         Text("Preparing session…")
         return
     }
-    val counts = remember(m.cards) { m.cards.groupingBy(Card::folderId).eachCount() }
+    val scopes = remember(m.cards) { availableScopes(m.cards) }
+    var scope by remember(scopes) { mutableStateOf(TestScope.All) }
+    val eligible = remember(m.cards, scope) { m.cards.filter(scope::includes) }
+    val counts = remember(eligible) { eligible.groupingBy(Card::folderId).eachCount() }
+    if (m.page == Page.Test) {
+        Picker("Test", scopes, scope, { it.label }) { scope = it }
+        when (scope) {
+            TestScope.All -> Unit
+            TestScope.Mistakes -> Text("Only cards with at least two mistakes in a row.")
+            TestScope.Exam -> Text("Select at least $MIN_EXAM_CARDS cards with three or more correct answers in a row and a score below 30. Pass both Recall and Match to advance each card to 10, 20 or 30 and restart its streak.")
+        }
+    }
     val size = selected.sumOf { counts[it] ?: 0 }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Random subset", Modifier.weight(1f))
@@ -83,7 +94,7 @@ fun SetupPractice(m:CardsModel) {
         val cards = m.cards
         val tree = m.tree
         val siblings = m.siblings
-        val selection = selected
+        val selection = selected.intersect(counts.keys)
         val pool = key(cards, tree, siblings) {
             produceState<RecallChoicePool?>(null) {
                 value = withContext(Dispatchers.Default) {
@@ -93,11 +104,19 @@ fun SetupPractice(m:CardsModel) {
             }.value
         }
         val names = remember(tree) { tree.ordered.associate { it.id to tree.label(it.id) } }
-        val reason = remember(pool, selection) { pool?.unavailableReason(selection, names) }
+        val reason = remember(pool, selection, scope, eligible) {
+            when {
+                scope == TestScope.Exam && size < MIN_EXAM_CARDS -> "Select at least $MIN_EXAM_CARDS eligible exam cards."
+                size == 0 -> "Select folders with eligible cards."
+                scope == TestScope.All -> pool?.unavailableReason(selection, names)
+                else -> eligible.firstOrNull { it.folderId in selection && pool?.canAsk(it.item()) == false }
+                    ?.let { "${names[it.folderId]} needs three distinct wrong answers for each question." }
+            }
+        }
         if (pool == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         var showTip by remember { mutableStateOf(false) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Action("Recall check", enabled = pool != null && reason == null && !m.busy) { m.start(Kind.Recall, selected, limit, pool) }
+            Action(if (scope == TestScope.Exam) "Start exam" else "Recall check", enabled = pool != null && reason == null && !m.busy) { m.start(Kind.Recall, selected, limit, pool, scope) }
             if (reason != null) OutlinedIconButton(
                 onClick = { showTip = true },
                 modifier = Modifier.semantics { contentDescription = "Recall check requirements" }
@@ -109,7 +128,9 @@ fun SetupPractice(m:CardsModel) {
             text = { Text(reason) },
             confirmButton = { OutlinedButton(onClick = { showTip = false }) { Text("Close") } }
         )
-        Action("Match pairs", size >= 3 && !m.busy){m.start(Kind.Match, selected, limit)}
+        if (scope != TestScope.Exam) Action("Match pairs", size >= 3 && !m.busy) {
+            m.start(Kind.Match, selected, limit, scope = scope)
+        }
     }
     Text("Practice folders",style=MaterialTheme.typography.titleLarge)
     val parents = remember(m.folders) { m.folders.mapNotNull { it.parentId }.toSet() }
@@ -167,7 +188,7 @@ fun SetupPractice(m:CardsModel) {
 @Composable
 fun PracticeScreen(m:CardsModel,p:Practice, exitSession: () -> Unit) {
     if (p.remaining == 0) {
-        PracticeSummary(p, enabled = !m.busy, done = exitSession)
+        PracticeSummary(m, p, enabled = !m.busy, done = exitSession)
         return
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -187,7 +208,12 @@ fun PracticeScreen(m:CardsModel,p:Practice, exitSession: () -> Unit) {
     val total = if (isMatch) p.rounds else p.cards.size
     val unit = if (isMatch) "Round" else "Card"
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineSmall)
+        val heading = when {
+            p.exam -> "Exam ${if (isMatch) 2 else 1}/2 · $title"
+            p.retry -> "Retry · $title"
+            else -> title
+        }
+        Text(heading, style = MaterialTheme.typography.headlineSmall)
         Text("$unit $step of $total", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         LinearProgressIndicator(progress = { step.toFloat() / total }, modifier = Modifier.fillMaxWidth())
     }
@@ -196,7 +222,8 @@ fun PracticeScreen(m:CardsModel,p:Practice, exitSession: () -> Unit) {
     val recall = p.kind == Kind.Recall
     if (recall) {
         if (m.recallSound) RecallTone(p.index, p.recallFeedback)
-        RecallPrompt(p.recallFeedback)
+        if (p.recallOptions[p.index].isNotEmpty()) RecallPrompt(p.recallFeedback)
+        else Text("Try to recall the translation before showing it.")
     }
     AnimatedContent(p.index,transitionSpec={
         val direction = if (targetState > initialState) 1 else -1
@@ -220,7 +247,17 @@ fun PracticeScreen(m:CardsModel,p:Practice, exitSession: () -> Unit) {
             }
             if (recall) {
                 val current = index == p.index
-                RecallOptions(
+                if (p.recallOptions[index].isEmpty()) {
+                    if (!p.revealed) Action("Show answer", current && !m.busy) {
+                        m.session = p.copy(revealed = true)
+                    } else {
+                        Text(c.translation, style = MaterialTheme.typography.titleLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Action("Missed", current && !m.busy) { m.answerRecall(p, 0) }
+                            Action("Remembered", current && !m.busy) { m.answerRecall(p, 1) }
+                        }
+                    }
+                } else RecallOptions(
                     p.recallOptions[index],
                     selection = p.recallSelection.takeIf { current },
                     feedback = p.recallFeedback.takeIf { current },
@@ -265,15 +302,16 @@ private fun reviewGestures(m: CardsModel, p: Practice): Modifier = Modifier
     }
 
 @Composable
-private fun PracticeSummary(session: Practice, enabled: Boolean, done: () -> Unit) {
+private fun PracticeSummary(m: CardsModel, session: Practice, enabled: Boolean, done: () -> Unit) {
     val review = session.kind == Kind.Review
     val title = when (session.kind) {
         Kind.Review -> "Review complete"
         Kind.Recall -> "Recall complete"
-        Kind.Match -> "Match complete"
+        Kind.Match -> if (session.exam) "Exam complete" else "Match complete"
     }
     val total = session.cards.size
     val result = when {
+        session.exam -> "Cards promoted"
         review -> "Cards reviewed"
         session.kind == Kind.Match -> "Correct pairs"
         else -> "Correct answers"
@@ -288,9 +326,20 @@ private fun PracticeSummary(session: Practice, enabled: Boolean, done: () -> Uni
             Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
             Text(if (review) "$total" else "${session.correct} of $total",
                 style = MaterialTheme.typography.displaySmall, color = Color.White)
-            if (!review) Text("Best streak · ${session.best}", color = Color.White)
+            if (!review && !session.exam) Text("Best streak · ${session.best}", color = Color.White)
             Text(result, style = MaterialTheme.typography.bodyMedium, color = Color(0xffeee9fa))
         }
+    }
+    if (session.exam) {
+        val promoted = session.cards.filter { it !in session.missedCards }
+        for ((rank, group) in promoted.groupBy { (it.score / 10 + 1) * 10 }.toSortedMap()) {
+            Text("Rank $rank · ${group.size} promoted")
+        }
+    }
+    if (!review && session.missedCards.isNotEmpty()) {
+        Action("Retry missed cards (${session.missedCards.size})", enabled) { m.retryMissed(session) }
+        Text("One question per missed card. Other answers from this session can appear as choices. Retries update card scores and streaks only.", style = MaterialTheme.typography.bodySmall)
+        if (m.preparing) LinearProgressIndicator(Modifier.fillMaxWidth())
     }
     Action("Done", enabled, done)
     if (session.missedCards.isNotEmpty()) {

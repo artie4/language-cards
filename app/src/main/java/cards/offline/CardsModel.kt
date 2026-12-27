@@ -19,7 +19,7 @@ import java.util.Locale
 enum class Page { Cards, Review, Test, Scoreboard, Archive, Backup }
 class CardsModel(app: Application): AndroidViewModel(app) {
     private val db=Room.databaseBuilder(app,CardsDb::class.java,"cards.sqlite")
-        .addMigrations(scoreScaleMigration, folderMigration, archiveMigration)
+        .addMigrations(scoreScaleMigration, folderMigration, archiveMigration, seriesMigration)
         .build()
     private val dao=db.store()
     var ready by mutableStateOf(false)
@@ -112,8 +112,13 @@ class CardsModel(app: Application): AndroidViewModel(app) {
                 val now=Date()
                 dao.add(Card(folderId=dest,original=x,translation=y,transcription=z,position=dao.next(dest),
                     date=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(now),created=now.time))
-            } else dao.edit(old.copy(folderId=dest,original=x,translation=y,transcription=z,
-                position=if(old.folderId==dest) old.position else dao.next(dest)))
+            } else {
+                val changed = old.original != x || old.translation != y
+                dao.edit(old.copy(folderId = dest, original = x, translation = y, transcription = z,
+                    correctSeries = if (changed) 0 else old.correctSeries,
+                    incorrectSeries = if (changed) 0 else old.incorrectSeries,
+                    position = if (old.folderId == dest) old.position else dao.next(dest)))
+            }
         }
         folder=dest; refresh(); done()
     }
@@ -178,20 +183,37 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         refresh(true)
         backupStatus = "Workspaces processed: ${result.workspaces}. Cards added: ${result.added}. Cards updated: ${result.updated}."
     }
-    internal fun start(kind: Kind, selection: Set<Long>, limit: Int?, pool: RecallChoicePool? = null) = run {
+    internal fun start(kind: Kind, selection: Set<Long>, limit: Int?, pool: RecallChoicePool? = null, scope: TestScope = TestScope.All) = run {
         val source = cards
         val order = practiceOrder
         preparing = true
         try {
             session = withContext(Dispatchers.Default) {
-                val items = sessionItems(source.filter { it.folderId in selection }.map(Card::item), order, limit)
-                val minimum = if (kind == Kind.Match) 3 else 1
+                val items = sessionItems(source.filter { it.folderId in selection && scope.includes(it) }.map(Card::item), order, limit)
+                val minimum = when {
+                    scope == TestScope.Exam -> MIN_EXAM_CARDS
+                    kind == Kind.Match -> 3
+                    else -> 1
+                }
                 require(items.size >= minimum) { "Select folders with at least $minimum cards." }
                 when (kind) {
-                    Kind.Recall -> Practice(items, kind, recallOptions = requireNotNull(pool).questions(items))
+                    Kind.Recall -> Practice(items, kind, recallOptions = requireNotNull(pool).questions(items), exam = scope == TestScope.Exam)
                     Kind.Match -> Practice(items, kind).startRound()
                     Kind.Review -> Practice(items, kind)
                 }
+            }
+        } finally {
+            preparing = false
+        }
+    }
+
+    fun retryMissed(expected: Practice) = run {
+        if (session !== expected || expected.remaining != 0) return@run
+        val source = cards
+        preparing = true
+        try {
+            session = withContext(Dispatchers.Default) {
+                expected.recap(source)
             }
         } finally {
             preparing = false
@@ -203,34 +225,38 @@ class CardsModel(app: Application): AndroidViewModel(app) {
         session = expected.moveReview(forward)
     }
     private suspend fun applyScores(p: Practice, hits: List<Long>, misses: List<Long>, finished: Boolean) {
-        val result = if (finished) TestResult(workspaceId = requireNotNull(workspace).id,
+        if (p.exam && (p.kind != Kind.Match || !finished)) return
+        val wrong = if (p.exam) p.missedCards.mapTo(mutableSetOf(), Item::id) else misses.toSet()
+        val tested = if (p.exam) p.cards.mapTo(mutableSetOf(), Item::id) else wrong + hits
+        val source = cards
+        val updates = withContext(Dispatchers.Default) {
+            source.filter { it.id in tested }.associate { it.id to it.graded(it.id !in wrong, p.exam) }
+        }
+        val result = if (finished && !p.exam && !p.retry) TestResult(workspaceId = requireNotNull(workspace).id,
             mode = p.kind.name, correct = p.correct, total = p.cards.size, best = p.best,
             finished = System.currentTimeMillis()) else null
         val saved = db.withTransaction {
-            if (hits.isNotEmpty()) dao.adjustScores(hits, 1)
-            if (misses.isNotEmpty()) dao.adjustScores(misses, -1)
+            dao.updateProgress(updates.values.toList())
             result?.let { it.copy(id = dao.record(it)) }
         }
         if (saved != null) results = listOf(saved) + results
-        cards = cards.map { card ->
-            when (card.id) {
-                in hits -> card.copy(score = (card.score + 1).coerceAtMost(30))
-                in misses -> card.copy(score = (card.score - 1).coerceAtLeast(0))
-                else -> card
-            }
-        }
+        cards = source.map { updates[it.id] ?: it }
     }
 
     fun answerRecall(expected: Practice, option: Int) = run {
-        if (session !== expected || expected.kind != Kind.Recall || expected.remaining == 0 ||
-            option !in expected.recallOptions[expected.index].indices) return@run
+        if (session !== expected || expected.kind != Kind.Recall || expected.remaining == 0 || expected.recallFeedback != null) return@run
+        val options = expected.recallOptions[expected.index]
+        if (options.isEmpty()) {
+            if (!expected.retry || !expected.revealed || option !in 0..1) return@run
+        } else if (option !in options.indices) return@run
         val answered = expected.recordRecallAnswer(option)
         val id = listOf(expected.cards[expected.index].id)
         val hit = answered.recallFeedback == true
         applyScores(answered, if (hit) id else emptyList(), if (hit) emptyList() else id, expected.remaining == 1)
         session = answered
         delay(520)
-        session = answered.copy(index = answered.index + 1, recallSelection = null, recallFeedback = null)
+        val next = answered.copy(index = answered.index + 1, revealed = false, recallSelection = null, recallFeedback = null)
+        session = if (next.exam && next.remaining == 0) next.examMatch() else next
     }
     fun check(expected:Practice)=run {
         if(session!==expected || expected.checked || expected.links.size!=expected.roundSize) return@run
