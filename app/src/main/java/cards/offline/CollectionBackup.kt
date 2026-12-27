@@ -15,12 +15,16 @@ internal data class BackupCard(
     val score: Int,
     val date: String?,
     val created: Long?,
-    val archived: Boolean = false
+    val archived: Boolean = false,
+    val correctSeries: Int = 0,
+    val incorrectSeries: Int = 0
 ) {
     fun mergeInto(existing: Card): Card = existing.copy(
         translation = translation,
         transcription = transcription ?: existing.transcription,
-        score = if (existing.translation == translation) existing.score else 0
+        score = if (existing.translation == translation) existing.score else 0,
+        correctSeries = if (existing.translation == translation) existing.correctSeries else 0,
+        incorrectSeries = if (existing.translation == translation) existing.incorrectSeries else 0
     )
 }
 internal data class BackupFolder(val name: String, val cards: List<BackupCard>, val parents: List<String> = emptyList())
@@ -29,6 +33,7 @@ internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val 
     fun encode(): String = JSONObject().apply {
         put("format", FORMAT)
         put("version", when {
+            workspaces.any { w -> w.folders.any { f -> f.cards.any { it.correctSeries > 0 || it.incorrectSeries > 0 } } } -> 4
             workspaces.any { w -> w.folders.any { f -> f.cards.any { it.archived } } } -> 3
             workspaces.any { w -> w.folders.any { it.parents.isNotEmpty() } } -> 2
             else -> 1
@@ -48,6 +53,8 @@ internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val 
                                 put("translation", card.translation)
                                 put("transcription", card.transcription ?: JSONObject.NULL)
                                 put("score", card.score)
+                                if (card.correctSeries > 0) put("correctSeries", card.correctSeries)
+                                if (card.incorrectSeries > 0) put("incorrectSeries", card.incorrectSeries)
                                 if (card.archived) put("archived", true)
                                 put("date", card.date ?: JSONObject.NULL)
                                 put("created", card.created ?: JSONObject.NULL)
@@ -67,7 +74,7 @@ internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val 
             val root = input.nextValue() as? JSONObject ?: error("Choose a Language Cards JSON backup.")
             require(input.nextClean() == '\u0000') { "Unexpected data after the backup." }
             require(root.text("format") == FORMAT) { "Choose a Language Cards JSON backup." }
-            require(root.integer("version") in 1L..3L) { "Unsupported backup version." }
+            require(root.integer("version") in 1L..4L) { "Unsupported backup version." }
             val workspaces = root.objects("workspaces") { workspace ->
                 BackupWorkspace(workspace.nonBlankText("source"), workspace.nonBlankText("target"), workspace.objects("folders") { folder ->
                     BackupFolder(folder.nonBlankText("name"), folder.objects("cards") { card ->
@@ -77,7 +84,12 @@ internal data class CollectionBackup(val workspaces: List<BackupWorkspace>, val 
                         if (date != null) parseBackupDate(date)
                         val created = card.optionalInteger("created")
                         require(created == null || created >= 0L) { "A backup contains an invalid creation timestamp." }
+                        val correct = card.optionalInteger("correctSeries") ?: 0L
+                        val incorrect = card.optionalInteger("incorrectSeries") ?: 0L
+                        require(correct in 0L..Int.MAX_VALUE.toLong() && incorrect in 0L..Int.MAX_VALUE.toLong()
+                            && (correct == 0L || incorrect == 0L)) { "Invalid card streak." }
                         BackupCard(
+                            correctSeries = correct.toInt(), incorrectSeries = incorrect.toInt(),
                             original = card.nonBlankText("original"),
                             translation = card.nonBlankText("translation"),
                             transcription = card.optionalText("transcription"),
@@ -132,7 +144,7 @@ internal suspend fun CardsDb.readBackup(): CollectionBackup = withTransaction {
         val tree = FolderTree(dao.folders(workspace.id))
         BackupWorkspace(workspace.source, workspace.target, tree.ordered.map { folder ->
             BackupFolder(folder.name, cards[folder.id].orEmpty().map { card ->
-                BackupCard(card.original, card.translation, card.transcription, card.score, card.date, card.created, card.archived)
+                BackupCard(card.original, card.translation, card.transcription, card.score, card.date, card.created, card.archived, card.correctSeries, card.incorrectSeries)
             }, tree.paths.getValue(folder.id).dropLast(1))
         })
     }, active)
@@ -184,6 +196,7 @@ internal suspend fun CardsDb.importBackup(backup: CollectionBackup): ImportResul
                     dao.add(Card(
                         folderId = folderId, original = incoming.original, translation = incoming.translation,
                         transcription = incoming.transcription.orEmpty(), score = incoming.score, archived = incoming.archived,
+                        correctSeries = incoming.correctSeries, incorrectSeries = incoming.incorrectSeries,
                         date = incoming.date ?: today,
                         created = incoming.created?.takeIf { it > 0L }
                             ?: incoming.date?.let { parseBackupDate(it).time } ?: now.time,

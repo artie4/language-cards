@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -93,7 +94,8 @@ fun CardsApp(m:CardsModel,retry:()->Unit) {
             AlertDialog(
                 onDismissRequest = { confirmExit = false },
                 title = { Text("Leave this test?") },
-                text = { Text("You’ll lose your place in this session. Scores already recorded will be kept.") },
+                text = { Text(if (m.session?.exam == true) "Unfinished exams do not change your cards."
+                    else "You'll lose your place in this session. Scores already recorded will be kept.") },
                 confirmButton = {
                     OutlinedButton(onClick = {
                         confirmExit = false
@@ -506,7 +508,30 @@ private fun CardForm(m: CardsModel, c: Card?, close: () -> Unit) {
 }
 @Composable
 private fun RatingDot(item: Item) {
-    Box(Modifier.size(16.dp).background(Color.hsl(item.score * 4f, .72f, .39f), CircleShape))
+    var details by remember(item.id) { mutableStateOf(false) }
+    val hue = item.score * 4f
+    Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = "Card progress") { details = true },
+        contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(26.dp).shadow(4.dp, CircleShape)) {
+            drawCircle(Brush.radialGradient(
+                listOf(Color.hsl(hue, .85f, .85f), Color.hsl(hue, .8f, .54f),
+                    Color.hsl(hue, .72f, .39f), Color.hsl(hue, .85f, .17f)),
+                center = Offset(size.width * .32f, size.height * .26f), radius = size.width * .78f))
+            drawCircle(Color.White.copy(alpha = .85f), size.width * .085f,
+                Offset(size.width * .3f, size.height * .25f))
+        }
+    }
+    if (details) AlertDialog(onDismissRequest = { details = false },
+        title = { Text("Card progress") },
+        text = {
+            Column {
+                Text("Score  ${item.score} / 30")
+                Text("Correct in a row  ${item.correctSeries}")
+                Text("Incorrect in a row  ${item.incorrectSeries}")
+                if (item.score < 30) Text("Next rank  ${(item.score / 10 + 1) * 10}")
+            }
+        },
+        confirmButton = { TextButton(onClick = { details = false }) { Text("Close") } })
 }
 
 @Composable
